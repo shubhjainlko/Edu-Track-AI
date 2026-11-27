@@ -1,0 +1,17 @@
+title = "Edu Track AI - Gitleaks Secret Scanning Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow test fixtures and documentation examples"
+paths = [
+    '''student-performance-ai/tests/''',
+    '''README\.md''',
+    '''\.env\.example''',
+]
+regexes = [
+    '''Admin@EduTrack2026''',
+    '''Teacher@EduTrack2026''',
+    '''Student@EduTrack2026''',
+]

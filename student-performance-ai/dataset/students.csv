@@ -1,0 +1,251 @@
+student_id,name,department,semester,attendance_pct,study_hours_per_week,assignment_avg,quiz_avg,subject,weak_topic,historical_score,final_exam_score,risk_label
+STU1001,Kavya Sharma,Electronics & Communication,4,46.9,17.4,75.9,73.8,Algorithms,Greedy Algorithms,65.5,59.7,High Risk
+STU1002,Aditi Johnson,Information Technology,7,76.2,17.0,65.2,59.5,Algorithms,Greedy Algorithms,62.4,66.3,Medium Risk
+STU1003,Tanvi Patel,Computer Science,7,75.8,13.0,71.4,64.8,Data Structures,Binary Trees,74.0,73.6,Medium Risk
+STU1004,Sanya Jones,Mechanical Engineering,6,46.3,16.6,80.5,81.7,Operating Systems,CPU Scheduling,77.8,73.6,High Risk
+STU1005,Rohan Kulkarni,Electronics & Communication,3,74.3,6.9,64.1,60.9,Calculus,Multivariable Derivatives,61.9,58.4,Medium Risk
+STU1006,Neha Kulkarni,Data Science,5,93.7,21.5,88.2,84.3,Linear Algebra,,92.9,78.2,Low Risk
+STU1007,Dev Nair,Mechanical Engineering,6,86.0,23.4,84.2,87.0,Algorithms,,89.1,95.7,Low Risk
+STU1008,Morgan Williams,Data Science,6,96.0,21.6,88.4,76.1,Algorithms,Divide & Conquer,90.7,90.9,Low Risk
+STU1009,Alex Rao,Mechanical Engineering,8,78.3,9.7,44.8,38.0,Operating Systems,Deadlocks,44.3,42.5,Medium Risk
+STU1010,Kavya Chopra,Data Science,3,49.8,1.4,53.7,35.6,Database Systems,Indexing & B-Trees,41.2,38.8,High Risk
+STU1011,Pooja Reddy,Electronics & Communication,3,100.0,13.8,83.3,82.6,Operating Systems,Deadlocks,92.6,91.7,Low Risk
+STU1012,Rahul Verma,Information Technology,2,97.5,12.0,85.5,85.5,Data Structures,,82.5,76.0,Low Risk
+STU1013,Morgan Nair,Mechanical Engineering,4,84.9,8.2,42.4,41.7,Linear Algebra,Vector Spaces,39.7,39.3,High Risk
+STU1014,Aditi Williams,Mechanical Engineering,4,71.1,8.2,40.3,45.1,Operating Systems,Virtual Memory & Paging,44.2,38.4,High Risk
+STU1015,Rohan Miller,Data Science,4,62.8,,74.5,77.7,Operating Systems,Process Synchronization,77.1,61.4,Medium Risk
+STU1016,Morgan Bose,Data Science,7,98.5,19.9,86.9,84.6,Database Systems,,87.8,77.3,Low Risk
+STU1017,Pooja Nair,Mechanical Engineering,8,77.3,13.2,70.8,60.0,Algorithms,Divide & Conquer,70.1,58.2,Medium Risk
+STU1018,Aarav Gupta,Information Technology,3,79.1,14.0,70.5,65.1,Database Systems,ACID Transactions,69.9,63.6,Medium Risk
+STU1019,Sanya Das,Mechanical Engineering,8,49.1,10.6,79.7,63.2,Algorithms,Sorting Algorithms,69.7,58.9,High Risk
+STU1020,Neha Verma,Mechanical Engineering,2,65.0,6.1,28.3,48.8,Algorithms,Divide & Conquer,35.5,34.0,High Risk
+STU1021,Diya Das,Mechanical Engineering,6,58.6,12.4,72.9,75.4,Calculus,Integration by Parts,69.5,63.7,Medium Risk
+STU1022,Aarav Kulkarni,Mechanical Engineering,2,75.3,10.9,63.7,64.8,Data Structures,Hash Tables,66.1,68.9,Medium Risk
+STU1023,Siddharth Brown,Mechanical Engineering,1,91.2,23.6,90.5,85.0,Linear Algebra,,90.8,89.9,Low Risk
+STU1024,Rohan Chopra,Mechanical Engineering,4,74.3,6.0,60.4,62.8,Linear Algebra,Orthogonality,67.4,62.9,Medium Risk
+STU1025,Rohan Verma,Computer Science,6,92.5,24.6,83.0,84.3,Algorithms,Greedy Algorithms,91.0,88.1,Low Risk
+STU1026,Ananya Bose,Mechanical Engineering,3,50.9,19.0,80.9,79.2,Database Systems,SQL Joins,78.5,61.8,High Risk
+STU1027,Ishaan Bose,Mechanical Engineering,7,95.6,16.7,92.7,93.6,Operating Systems,,91.3,93.5,Low Risk
+STU1028,Tanvi Das,Information Technology,5,99.3,23.1,90.2,83.2,Algorithms,,91.3,81.9,Low Risk
+STU1029,Priya Mehta,Computer Science,4,86.6,6.0,63.4,71.5,Database Systems,Indexing & B-Trees,55.0,74.0,Medium Risk
+STU1030,Aditi Patel,Electronics & Communication,3,92.8,19.9,80.6,89.2,Operating Systems,,86.3,95.5,Low Risk
+STU1031,Alex Williams,Information Technology,5,100.0,18.1,80.3,84.1,Data Structures,,88.6,79.1,Low Risk
+STU1032,Dev Miller,Electronics & Communication,6,92.4,14.7,86.1,90.8,Linear Algebra,,85.6,90.9,Low Risk
+STU1033,Taylor Miller,Data Science,3,70.1,14.2,63.6,66.9,Operating Systems,Deadlocks,67.5,56.0,Medium Risk
+STU1034,Chris Kulkarni,Data Science,4,85.3,7.9,66.2,65.2,Operating Systems,Deadlocks,59.0,63.2,Medium Risk
+STU1035,Diya Mehta,Electronics & Communication,4,45.9,19.8,77.2,77.4,Algorithms,Greedy Algorithms,71.8,74.0,High Risk
+STU1036,Alex Deshmukh,Data Science,4,99.7,18.2,88.3,83.6,Algorithms,Sorting Algorithms,86.2,89.7,Low Risk
+STU1037,Arjun Johnson,Information Technology,2,53.8,15.3,76.2,68.3,Database Systems,ACID Transactions,76.3,66.0,High Risk
+STU1038,Sam Iyer,Data Science,8,94.7,15.3,89.0,80.3,Calculus,Multivariable Derivatives,89.4,94.4,Low Risk
+STU1039,Rohan Joshi,Electronics & Communication,2,52.3,11.5,69.3,70.3,Algorithms,Divide & Conquer,70.0,66.4,High Risk
+STU1040,Pranav Das,Data Science,1,82.7,11.1,65.3,52.0,Operating Systems,Virtual Memory & Paging,71.0,62.2,Medium Risk
+STU1041,Liam Mehta,Electronics & Communication,7,45.8,7.1,38.5,40.7,Database Systems,Normalization (BCNF),40.9,40.0,High Risk
+STU1042,Jordan Williams,Mechanical Engineering,1,95.9,21.4,92.6,87.5,Data Structures,Hash Tables,90.1,93.2,Low Risk
+STU1043,Rohan Das,Electronics & Communication,2,32.0,2.4,36.0,,Database Systems,Normalization (BCNF),47.3,26.2,High Risk
+STU1044,Rahul Nair,Computer Science,3,57.7,15.6,69.4,76.0,Algorithms,Divide & Conquer,76.5,61.0,Medium Risk
+STU1045,Neha Chopra,Computer Science,1,82.1,9.4,68.7,61.6,Calculus,Multivariable Derivatives,58.1,57.8,Medium Risk
+STU1046,Ishaan Davis,Electronics & Communication,2,90.6,21.5,83.9,90.3,Operating Systems,Process Synchronization,83.7,97.8,Low Risk
+STU1047,Morgan Bose,Data Science,3,54.9,16.5,77.3,80.4,Database Systems,Indexing & B-Trees,76.6,66.4,High Risk
+STU1048,Sneha Mehta,Computer Science,5,77.0,8.1,41.8,37.3,Database Systems,SQL Joins,44.1,39.1,High Risk
+STU1049,Varun Singh,Electronics & Communication,5,92.9,18.6,90.0,85.3,Operating Systems,CPU Scheduling,87.9,81.2,Low Risk
+STU1050,Liam Kulkarni,Computer Science,2,80.4,6.5,43.8,41.3,Calculus,Taylor Series,42.2,40.6,Medium Risk
+STU1051,Varun Davis,Data Science,5,71.8,6.0,39.2,41.8,Calculus,Multivariable Derivatives,43.6,39.1,High Risk
+STU1052,Emma Singh,Mechanical Engineering,5,91.9,21.6,85.5,93.4,Data Structures,,90.1,89.3,Low Risk
+STU1053,Sanya Davis,Information Technology,8,89.0,16.0,85.0,87.2,Data Structures,,99.0,92.5,Low Risk
+STU1054,Dev Rao,Data Science,2,95.1,18.8,84.1,84.4,Operating Systems,Virtual Memory & Paging,91.5,87.9,Low Risk
+STU1055,Alex Kulkarni,Data Science,5,91.1,23.2,81.7,80.8,Operating Systems,,92.2,86.7,Low Risk
+STU1056,Diya Iyer,Information Technology,3,60.8,4.5,37.2,34.3,Operating Systems,CPU Scheduling,46.5,52.0,High Risk
+STU1057,Dev Miller,Information Technology,5,79.1,9.1,68.2,65.8,Linear Algebra,Matrix Factorization,68.3,67.8,Medium Risk
+STU1058,Dev Verma,Information Technology,5,90.0,16.6,93.4,91.4,Operating Systems,,85.3,76.0,Low Risk
+STU1059,Liam Kulkarni,Computer Science,1,92.3,17.4,89.0,93.4,Database Systems,,93.3,81.9,Low Risk
+STU1060,Rohan Williams,Computer Science,3,74.2,11.9,71.4,62.9,Database Systems,ACID Transactions,71.2,50.0,Medium Risk
+STU1061,Varun Das,Electronics & Communication,6,56.4,6.2,31.7,38.3,Linear Algebra,Eigenvalues & Eigenvectors,34.0,47.9,High Risk
+STU1062,Chris Gupta,Electronics & Communication,5,54.3,,42.2,37.7,Calculus,Integration by Parts,51.1,31.7,High Risk
+STU1063,Pooja Smith,Electronics & Communication,8,81.7,11.8,68.4,66.6,Linear Algebra,Eigenvalues & Eigenvectors,70.2,59.3,Medium Risk
+STU1064,Rahul Davis,Information Technology,5,47.2,5.3,43.9,34.7,Operating Systems,Virtual Memory & Paging,55.9,34.8,High Risk
+STU1065,Liam Davis,Electronics & Communication,5,96.0,17.6,83.3,84.4,Database Systems,Normalization (BCNF),94.3,84.6,Low Risk
+STU1066,Rohan Das,Electronics & Communication,5,74.5,7.9,48.0,41.4,Data Structures,Graph Traversal,39.9,41.2,Medium Risk
+STU1067,Tanvi Johnson,Mechanical Engineering,7,100.0,12.0,88.3,90.9,Database Systems,,92.2,83.1,Low Risk
+STU1068,Emma Davis,Data Science,7,91.7,16.1,90.5,85.4,Linear Algebra,,93.4,86.8,Low Risk
+STU1069,Sam Patel,Mechanical Engineering,8,88.1,21.1,91.2,90.6,Data Structures,Binary Trees,93.5,87.0,Low Risk
+STU1070,Tanvi Miller,Mechanical Engineering,7,96.5,15.0,81.3,84.2,Calculus,,89.7,97.1,Low Risk
+STU1071,Priya Gupta,Data Science,2,94.9,19.4,87.6,87.2,Linear Algebra,,88.2,89.8,Low Risk
+STU1072,Morgan Reddy,Information Technology,7,94.1,20.2,84.2,82.9,Operating Systems,,86.6,81.6,Low Risk
+STU1073,Priya Kulkarni,Electronics & Communication,8,96.6,15.3,86.5,92.1,Calculus,Taylor Series,99.0,94.5,Low Risk
+STU1074,Morgan Davis,Electronics & Communication,8,52.3,14.8,69.7,73.4,Calculus,Taylor Series,73.6,75.9,High Risk
+STU1075,Aditi Miller,Data Science,5,74.8,6.4,72.8,65.5,Data Structures,Graph Traversal,55.2,64.3,Medium Risk
+STU1076,Priya Brown,Electronics & Communication,4,49.8,17.6,80.3,75.6,Linear Algebra,Eigenvalues & Eigenvectors,67.1,59.7,High Risk
+STU1077,Siddharth Kulkarni,Computer Science,6,62.3,13.3,73.3,66.0,Linear Algebra,Vector Spaces,76.8,73.8,Medium Risk
+STU1078,Rohan Iyer,Electronics & Communication,8,92.0,19.7,90.7,85.4,Calculus,Differential Equations,98.7,85.5,Low Risk
+STU1079,Vikram Gupta,Data Science,1,70.8,12.3,61.3,56.0,Calculus,Integration by Parts,71.2,51.2,Medium Risk
+STU1080,Priya Deshmukh,Computer Science,6,70.9,9.1,47.1,39.7,Operating Systems,Process Synchronization,41.4,38.8,High Risk
+STU1081,Siddharth Deshmukh,Computer Science,2,95.9,21.3,84.1,78.8,Algorithms,Greedy Algorithms,93.9,85.9,Low Risk
+STU1082,Taylor Jones,Computer Science,8,79.2,10.8,60.5,67.7,Operating Systems,Process Synchronization,75.4,60.4,Medium Risk
+STU1083,Vikram Johnson,Electronics & Communication,1,84.5,9.7,46.2,37.8,Database Systems,Normalization (BCNF),40.3,41.8,Medium Risk
+STU1084,Arjun Joshi,Information Technology,3,60.8,15.5,76.7,78.3,Operating Systems,Process Synchronization,68.5,71.9,Medium Risk
+STU1085,Rohan Reddy,Information Technology,5,54.8,3.7,34.2,49.0,Algorithms,Asymptotic Analysis,43.8,38.1,High Risk
+STU1086,Arjun Reddy,Data Science,2,44.8,5.1,35.6,33.1,Linear Algebra,Vector Spaces,47.0,51.2,High Risk
+STU1087,Chris Jones,Computer Science,1,91.3,18.9,86.7,80.7,Database Systems,,92.6,84.9,Low Risk
+STU1088,Manish Singh,Mechanical Engineering,6,88.7,17.2,86.2,84.6,Database Systems,SQL Joins,86.1,76.8,Low Risk
+STU1089,Morgan Kulkarni,Information Technology,7,87.8,21.8,86.3,90.0,Calculus,Differential Equations,88.6,100.0,Low Risk
+STU1090,Dev Gupta,Computer Science,2,51.0,1.0,33.3,34.3,Database Systems,Normalization (BCNF),38.4,36.0,High Risk
+STU1091,Taylor Bose,Data Science,1,89.9,22.2,89.7,93.1,Calculus,Taylor Series,89.4,90.8,Low Risk
+STU1092,Kavya Singh,Mechanical Engineering,4,100.0,16.8,82.6,81.3,Database Systems,Indexing & B-Trees,99.0,90.3,Low Risk
+STU1093,Aditi Iyer,Electronics & Communication,5,79.2,12.5,63.7,61.1,Calculus,Integration by Parts,65.2,50.0,Medium Risk
+STU1094,Pranav Rao,Data Science,8,50.9,13.2,83.8,73.9,Calculus,Integration by Parts,78.3,60.8,High Risk
+STU1095,Diya Singh,Data Science,7,90.6,19.4,83.4,85.6,Database Systems,,94.8,93.8,Low Risk
+STU1096,Siddharth Verma,Information Technology,7,57.4,8.0,43.3,24.5,Operating Systems,CPU Scheduling,44.0,43.4,High Risk
+STU1097,Morgan Iyer,Information Technology,7,85.4,18.0,88.7,84.2,Operating Systems,,89.9,86.7,Low Risk
+STU1098,Dev Joshi,Mechanical Engineering,7,75.4,9.1,55.0,,Operating Systems,CPU Scheduling,71.7,75.0,Medium Risk
+STU1099,Vikram Gupta,Data Science,2,76.4,11.7,71.8,55.8,Algorithms,Divide & Conquer,67.5,74.3,Medium Risk
+STU1100,Kavya Smith,Mechanical Engineering,4,85.0,9.9,66.7,65.2,Calculus,Multivariable Derivatives,65.9,67.7,Medium Risk
+STU1101,Dev Iyer,Data Science,8,85.0,20.9,81.5,83.2,Operating Systems,,81.9,79.5,Low Risk
+STU1102,Meera Kulkarni,Computer Science,8,94.5,12.9,86.8,87.6,Database Systems,,87.7,88.4,Low Risk
+STU1103,Sanya Gupta,Computer Science,7,85.9,9.6,75.0,66.3,Database Systems,ACID Transactions,63.1,62.3,Medium Risk
+STU1104,Meera Verma,Data Science,2,98.0,20.9,95.6,87.9,Calculus,,95.1,87.6,Low Risk
+STU1105,Vikram Bose,Electronics & Communication,7,92.4,16.8,84.9,82.7,Database Systems,,85.9,94.7,Low Risk
+STU1106,Rhea Miller,Mechanical Engineering,3,42.8,1.0,38.2,48.9,Calculus,Integration by Parts,42.8,35.0,High Risk
+STU1107,Siddharth Johnson,Data Science,6,96.1,12.2,85.6,80.4,Algorithms,,85.8,83.0,Low Risk
+STU1108,Vikram Chopra,Information Technology,4,90.1,18.2,89.3,87.5,Calculus,Integration by Parts,90.3,85.7,Low Risk
+STU1109,Tanvi Brown,Information Technology,7,60.8,17.7,81.2,65.3,Algorithms,Greedy Algorithms,71.6,65.4,Medium Risk
+STU1110,Sam Brown,Electronics & Communication,8,74.7,16.1,55.0,65.2,Algorithms,Sorting Algorithms,57.8,74.7,Medium Risk
+STU1111,Chris Chopra,Data Science,7,93.7,15.9,88.0,93.2,Algorithms,,93.5,82.6,Low Risk
+STU1112,Kavya Chopra,Computer Science,3,68.6,10.5,75.0,70.2,Calculus,Integration by Parts,70.2,52.6,Medium Risk
+STU1113,Taylor Verma,Data Science,6,81.1,12.0,63.9,65.5,Algorithms,Greedy Algorithms,65.0,58.7,Medium Risk
+STU1114,Manish Verma,Electronics & Communication,8,93.2,13.5,79.9,78.8,Linear Algebra,,92.5,88.5,Low Risk
+STU1115,Morgan Patel,Electronics & Communication,4,49.5,16.4,77.5,63.3,Calculus,Integration by Parts,77.6,67.0,High Risk
+STU1116,Rahul Davis,Information Technology,5,45.7,6.6,46.0,49.0,Database Systems,Normalization (BCNF),37.5,37.7,High Risk
+STU1117,Alex Deshmukh,Computer Science,7,70.2,8.9,41.4,43.6,Calculus,Taylor Series,42.8,42.6,Medium Risk
+STU1118,Manish Verma,Electronics & Communication,6,59.8,14.6,78.9,74.6,Linear Algebra,Orthogonality,77.2,59.1,Medium Risk
+STU1119,Ananya Chopra,Information Technology,1,91.6,21.2,80.6,91.5,Algorithms,,87.7,88.3,Low Risk
+STU1120,Sanya Bose,Computer Science,6,52.0,18.9,79.9,79.9,Calculus,Differential Equations,70.8,75.5,High Risk
+STU1121,Liam Bose,Mechanical Engineering,5,97.8,20.6,90.8,80.4,Data Structures,Graph Traversal,88.1,90.2,Low Risk
+STU1122,Sam Brown,Data Science,3,70.4,12.6,72.0,58.6,Linear Algebra,Eigenvalues & Eigenvectors,59.4,67.4,Medium Risk
+STU1123,Dev Miller,Data Science,6,88.8,12.0,92.3,91.3,Operating Systems,,89.3,86.4,Low Risk
+STU1124,Vikram Bose,Data Science,1,53.5,13.7,73.9,63.5,Operating Systems,Deadlocks,67.1,64.6,High Risk
+STU1125,Rohan Mehta,Computer Science,1,54.8,19.1,67.4,77.5,Linear Algebra,Vector Spaces,75.6,61.9,High Risk
+STU1126,Liam Nair,Computer Science,3,82.4,9.1,72.7,67.8,Data Structures,Graph Traversal,68.5,59.7,Medium Risk
+STU1127,Dev Johnson,Mechanical Engineering,5,90.8,12.0,82.2,79.2,Calculus,,86.5,87.8,Low Risk
+STU1128,Manish Mehta,Data Science,1,71.9,15.0,57.2,60.4,Calculus,Differential Equations,69.7,66.7,Medium Risk
+STU1129,Taylor Das,Mechanical Engineering,2,90.3,14.6,86.0,81.8,Algorithms,,95.3,80.8,Low Risk
+STU1130,Nikhil Reddy,Data Science,1,77.0,12.7,68.9,61.3,Data Structures,Graph Traversal,71.7,61.6,Medium Risk
+STU1131,Diya Singh,Information Technology,5,91.7,16.8,83.8,80.8,Algorithms,,86.3,86.2,Low Risk
+STU1132,Tanvi Williams,Computer Science,1,45.4,2.5,35.0,26.9,Data Structures,Hash Tables,35.1,45.4,High Risk
+STU1133,Sanya Jones,Electronics & Communication,8,91.7,14.9,89.6,86.8,Algorithms,,83.7,90.6,Low Risk
+STU1134,Meera Joshi,Electronics & Communication,6,52.0,15.6,71.4,71.3,Database Systems,Normalization (BCNF),69.0,62.5,High Risk
+STU1135,Arjun Chopra,Data Science,7,99.0,13.8,95.3,82.8,Algorithms,Sorting Algorithms,90.1,91.3,Low Risk
+STU1136,Liam Chopra,Data Science,1,85.0,17.6,89.0,90.6,Data Structures,Hash Tables,94.6,90.2,Low Risk
+STU1137,Sanya Johnson,Computer Science,2,50.0,13.7,73.1,62.9,Database Systems,Indexing & B-Trees,65.8,68.1,High Risk
+STU1138,Sanya Gupta,Data Science,8,84.8,8.4,39.2,45.8,Operating Systems,Deadlocks,41.4,42.8,Medium Risk
+STU1139,Vikram Reddy,Information Technology,7,64.3,5.3,44.8,28.9,Operating Systems,Virtual Memory & Paging,55.0,52.0,High Risk
+STU1140,Sneha Brown,Electronics & Communication,3,92.8,14.6,83.2,94.0,Database Systems,,81.3,86.1,Low Risk
+STU1141,Aditi Bose,Electronics & Communication,2,80.3,6.4,64.5,61.7,Database Systems,SQL Joins,55.0,66.5,Medium Risk
+STU1142,Arjun Williams,Data Science,3,87.4,,92.5,92.0,Operating Systems,,99.0,90.9,Low Risk
+STU1143,Aditi Kulkarni,Electronics & Communication,7,79.7,14.4,59.8,58.6,Algorithms,Greedy Algorithms,70.7,56.1,Medium Risk
+STU1144,Pranav Johnson,Electronics & Communication,8,83.3,10.1,57.6,61.4,Operating Systems,Deadlocks,61.5,53.2,Medium Risk
+STU1145,Emma Nair,Information Technology,5,84.1,9.9,45.7,43.3,Operating Systems,CPU Scheduling,43.1,40.9,Medium Risk
+STU1146,Varun Johnson,Electronics & Communication,5,68.0,9.3,60.6,66.4,Data Structures,Binary Trees,66.4,60.7,Medium Risk
+STU1147,Sanya Davis,Computer Science,6,93.0,15.2,89.9,82.5,Database Systems,,85.3,86.2,Low Risk
+STU1148,Rahul Mehta,Computer Science,4,71.5,6.7,42.7,43.1,Linear Algebra,Matrix Factorization,39.8,43.8,Medium Risk
+STU1149,Taylor Jones,Data Science,8,63.3,13.2,77.9,80.2,Linear Algebra,Eigenvalues & Eigenvectors,66.3,68.3,Medium Risk
+STU1150,Nikhil Das,Information Technology,1,95.6,24.1,90.9,83.0,Database Systems,,93.1,89.2,Low Risk
+STU1151,Tanvi Chopra,Data Science,8,90.4,18.5,90.3,87.9,Algorithms,,85.3,89.2,Low Risk
+STU1152,Tanvi Chopra,Mechanical Engineering,4,90.4,14.9,84.0,88.0,Algorithms,Sorting Algorithms,87.2,89.6,Low Risk
+STU1153,Sneha Mehta,Computer Science,5,81.3,9.8,41.0,43.5,Database Systems,SQL Joins,39.1,41.9,Medium Risk
+STU1154,Arjun Miller,Computer Science,8,58.0,19.2,82.8,77.4,Calculus,Taylor Series,75.4,69.5,Medium Risk
+STU1155,Vikram Brown,Information Technology,4,68.0,13.5,58.5,69.7,Algorithms,Greedy Algorithms,73.2,58.7,Medium Risk
+STU1156,Rahul Miller,Mechanical Engineering,2,77.4,9.8,63.0,62.2,Operating Systems,Virtual Memory & Paging,60.3,61.9,Medium Risk
+STU1157,Neha Joshi,Mechanical Engineering,8,92.0,13.5,92.4,82.8,Data Structures,,91.5,89.1,Low Risk
+STU1158,Arjun Johnson,Data Science,5,52.0,4.7,42.5,41.1,Linear Algebra,Eigenvalues & Eigenvectors,34.0,45.4,High Risk
+STU1159,Dev Deshmukh,Computer Science,5,47.6,16.4,79.6,81.3,Database Systems,ACID Transactions,70.6,74.0,High Risk
+STU1160,Alex Rao,Computer Science,3,100.0,26.5,86.0,87.6,Linear Algebra,Vector Spaces,98.4,86.5,Low Risk
+STU1161,Chris Miller,Mechanical Engineering,7,78.7,14.3,67.2,66.2,Operating Systems,Process Synchronization,72.0,56.8,Medium Risk
+STU1162,Taylor Brown,Computer Science,4,44.8,3.3,35.3,23.7,Algorithms,Sorting Algorithms,45.1,41.7,High Risk
+STU1163,Priya Johnson,Information Technology,1,75.8,16.4,64.4,57.8,Algorithms,Asymptotic Analysis,59.9,58.8,Medium Risk
+STU1164,Rahul Chopra,Information Technology,4,70.9,9.7,46.8,45.2,Database Systems,ACID Transactions,42.8,40.6,Medium Risk
+STU1165,Arjun Bose,Data Science,6,80.9,13.4,65.2,56.2,Linear Algebra,Matrix Factorization,68.5,59.9,Medium Risk
+STU1166,Chris Verma,Mechanical Engineering,7,80.5,12.7,67.5,71.3,Database Systems,Normalization (BCNF),74.6,58.5,Medium Risk
+STU1167,Pooja Verma,Electronics & Communication,7,94.5,18.4,90.2,79.7,Linear Algebra,,87.3,84.3,Low Risk
+STU1168,Tanvi Chopra,Computer Science,4,100.0,28.6,84.3,86.5,Algorithms,Asymptotic Analysis,86.3,85.5,Low Risk
+STU1169,Sanya Rao,Data Science,6,77.7,7.5,39.0,45.8,Calculus,Multivariable Derivatives,41.8,43.0,Medium Risk
+STU1170,Vikram Joshi,Data Science,1,93.0,17.3,81.7,83.8,Operating Systems,,88.2,83.1,Low Risk
+STU1171,Priya Rao,Mechanical Engineering,4,82.3,10.1,65.6,56.1,Database Systems,ACID Transactions,64.6,54.3,Medium Risk
+STU1172,Neha Bose,Information Technology,3,82.2,16.8,75.0,62.1,Linear Algebra,Eigenvalues & Eigenvectors,56.6,62.3,Medium Risk
+STU1173,Arjun Sharma,Data Science,3,80.6,5.0,43.1,40.4,Linear Algebra,Orthogonality,42.7,42.0,Medium Risk
+STU1174,Liam Sharma,Computer Science,7,50.3,2.1,40.1,47.2,Data Structures,Dynamic Programming,42.3,30.0,High Risk
+STU1175,Ishaan Patel,Mechanical Engineering,3,55.0,18.2,70.3,69.9,Algorithms,Greedy Algorithms,70.6,65.3,Medium Risk
+STU1176,Priya Chopra,Computer Science,1,73.9,13.4,58.9,55.9,Data Structures,Graph Traversal,74.4,69.8,Medium Risk
+STU1177,Ishaan Smith,Computer Science,4,91.2,13.2,86.5,97.3,Algorithms,,87.4,83.5,Low Risk
+STU1178,Ananya Iyer,Electronics & Communication,1,78.1,6.3,63.1,64.4,Algorithms,Sorting Algorithms,67.9,67.8,Medium Risk
+STU1179,Tanvi Rao,Information Technology,2,92.0,19.5,88.2,88.0,Operating Systems,,83.6,82.9,Low Risk
+STU1180,Sneha Sharma,Electronics & Communication,8,78.3,6.9,39.9,42.3,Database Systems,Indexing & B-Trees,41.3,42.6,Medium Risk
+STU1181,Rahul Davis,Computer Science,2,58.5,16.3,79.8,68.3,Calculus,Taylor Series,66.6,58.1,Medium Risk
+STU1182,Sam Bose,Electronics & Communication,2,42.7,5.6,38.7,37.7,Algorithms,Asymptotic Analysis,53.6,45.1,High Risk
+STU1183,Alex Sharma,Electronics & Communication,7,92.2,12.9,91.7,85.8,Database Systems,,81.5,86.8,Low Risk
+STU1184,Rohan Chopra,Electronics & Communication,8,44.3,5.3,39.2,38.3,Algorithms,Sorting Algorithms,44.9,45.8,High Risk
+STU1185,Pooja Kulkarni,Computer Science,3,39.8,6.8,31.8,,Calculus,Multivariable Derivatives,37.1,42.5,High Risk
+STU1186,Siddharth Joshi,Mechanical Engineering,4,84.5,9.8,40.9,43.3,Database Systems,SQL Joins,41.9,41.5,Medium Risk
+STU1187,Sneha Rao,Electronics & Communication,7,42.1,3.5,31.8,34.6,Calculus,Differential Equations,26.2,32.1,High Risk
+STU1188,Pranav Kulkarni,Electronics & Communication,2,95.2,20.6,88.0,88.9,Database Systems,,84.7,90.7,Low Risk
+STU1189,Emma Williams,Data Science,7,64.2,3.9,45.6,28.1,Operating Systems,Virtual Memory & Paging,48.3,36.8,High Risk
+STU1190,Varun Iyer,Mechanical Engineering,1,91.2,14.4,88.2,75.0,Operating Systems,,88.3,88.4,Low Risk
+STU1191,Priya Kulkarni,Electronics & Communication,7,89.0,15.5,87.4,86.9,Database Systems,Normalization (BCNF),93.1,91.8,Low Risk
+STU1192,Meera Bose,Electronics & Communication,6,89.3,17.5,94.5,90.6,Database Systems,,87.2,88.7,Low Risk
+STU1193,Kavya Sharma,Electronics & Communication,2,98.9,15.2,81.7,85.4,Linear Algebra,,86.4,93.5,Low Risk
+STU1194,Jordan Jones,Information Technology,3,87.8,22.0,92.1,82.3,Linear Algebra,,88.6,88.2,Low Risk
+STU1195,Rohan Davis,Computer Science,2,51.2,14.6,70.2,79.3,Operating Systems,CPU Scheduling,72.9,69.5,High Risk
+STU1196,Jordan Williams,Computer Science,6,87.6,13.1,86.9,82.0,Calculus,,87.4,86.3,Low Risk
+STU1197,Kavya Mehta,Electronics & Communication,2,81.1,13.3,58.5,58.5,Algorithms,Greedy Algorithms,60.9,67.2,Medium Risk
+STU1198,Neha Deshmukh,Electronics & Communication,3,76.8,5.3,41.6,37.1,Algorithms,Sorting Algorithms,39.8,42.9,Medium Risk
+STU1199,Taylor Miller,Data Science,7,91.3,18.1,96.3,87.6,Linear Algebra,,88.0,92.6,Low Risk
+STU1200,Neha Kulkarni,Mechanical Engineering,8,74.5,10.0,55.0,58.1,Operating Systems,CPU Scheduling,57.9,61.4,Medium Risk
+STU1201,Pranav Das,Computer Science,4,96.1,18.6,89.4,84.4,Calculus,Multivariable Derivatives,90.7,85.8,Low Risk
+STU1202,Varun Davis,Mechanical Engineering,7,94.6,12.0,90.2,79.9,Algorithms,,82.4,86.4,Low Risk
+STU1203,Sanya Chopra,Mechanical Engineering,5,92.2,16.4,96.5,84.0,Operating Systems,Virtual Memory & Paging,99.0,78.8,Low Risk
+STU1204,Manish Mehta,Information Technology,6,90.9,13.9,84.5,84.2,Algorithms,,84.3,91.4,Low Risk
+STU1205,Diya Rao,Mechanical Engineering,5,86.3,25.2,87.8,86.3,Linear Algebra,Orthogonality,90.2,78.4,Low Risk
+STU1206,Varun Gupta,Mechanical Engineering,7,95.1,13.8,86.2,89.7,Algorithms,Asymptotic Analysis,86.5,87.1,Low Risk
+STU1207,Arjun Verma,Computer Science,8,61.3,14.4,65.0,81.2,Data Structures,Dynamic Programming,68.0,70.4,Medium Risk
+STU1208,Siddharth Iyer,Electronics & Communication,2,84.4,13.2,63.8,61.4,Linear Algebra,Matrix Factorization,60.3,57.1,Medium Risk
+STU1209,Morgan Jones,Computer Science,2,46.5,15.9,75.4,70.9,Data Structures,Binary Trees,65.1,64.2,High Risk
+STU1210,Morgan Davis,Information Technology,8,71.3,,39.0,40.3,Data Structures,Dynamic Programming,40.8,40.3,Medium Risk
+STU1211,Meera Gupta,Mechanical Engineering,1,87.0,20.4,86.0,83.9,Operating Systems,Process Synchronization,82.5,92.8,Low Risk
+STU1212,Ishaan Reddy,Computer Science,7,92.1,20.0,87.6,88.1,Calculus,,82.6,85.3,Low Risk
+STU1213,Aditi Miller,Electronics & Communication,4,94.5,21.7,82.7,79.0,Operating Systems,,90.0,83.7,Low Risk
+STU1214,Rahul Deshmukh,Mechanical Engineering,2,96.8,18.3,86.0,90.5,Operating Systems,,91.8,82.7,Low Risk
+STU1215,Nikhil Deshmukh,Computer Science,1,51.8,5.1,53.5,43.2,Operating Systems,CPU Scheduling,33.8,38.5,High Risk
+STU1216,Morgan Davis,Data Science,2,75.0,9.4,62.4,69.7,Linear Algebra,Vector Spaces,68.6,74.4,Medium Risk
+STU1217,Jordan Williams,Computer Science,5,81.5,10.4,65.5,74.0,Linear Algebra,Eigenvalues & Eigenvectors,71.1,69.5,Medium Risk
+STU1218,Siddharth Miller,Information Technology,2,92.3,15.7,93.8,84.2,Data Structures,,90.6,78.6,Low Risk
+STU1219,Manish Singh,Computer Science,1,92.8,19.4,86.5,79.6,Calculus,,93.9,91.1,Low Risk
+STU1220,Liam Williams,Information Technology,6,71.5,7.9,45.2,39.1,Algorithms,Divide & Conquer,42.1,38.3,High Risk
+STU1221,Rahul Verma,Data Science,6,97.4,27.2,96.8,88.0,Database Systems,,87.4,79.5,Low Risk
+STU1222,Rahul Das,Electronics & Communication,5,83.5,14.1,69.0,64.4,Data Structures,Hash Tables,64.5,63.8,Medium Risk
+STU1223,Dev Kulkarni,Electronics & Communication,5,44.6,5.0,38.8,50.0,Calculus,Taylor Series,44.6,32.3,High Risk
+STU1224,Liam Nair,Mechanical Engineering,4,47.1,5.3,34.4,50.0,Algorithms,Divide & Conquer,59.1,23.6,High Risk
+STU1225,Alex Chopra,Computer Science,4,85.0,22.9,90.7,85.5,Operating Systems,,88.7,89.8,Low Risk
+STU1226,Taylor Davis,Electronics & Communication,8,55.5,5.1,43.2,35.1,Linear Algebra,Matrix Factorization,37.2,35.0,High Risk
+STU1227,Rahul Chopra,Electronics & Communication,6,92.7,14.5,87.7,88.0,Database Systems,,91.5,98.0,Low Risk
+STU1228,Meera Patel,Information Technology,8,71.8,6.8,45.7,41.1,Database Systems,Normalization (BCNF),41.8,43.1,Medium Risk
+STU1229,Neha Miller,Electronics & Communication,1,92.2,19.5,88.1,90.7,Algorithms,,81.5,87.2,Low Risk
+STU1230,Nikhil Sharma,Data Science,8,93.0,22.5,88.9,83.4,Operating Systems,Virtual Memory & Paging,98.4,88.8,Low Risk
+STU1231,Pooja Rao,Electronics & Communication,2,79.7,10.4,69.0,62.9,Operating Systems,Process Synchronization,60.5,55.3,Medium Risk
+STU1232,Tanvi Patel,Computer Science,8,55.9,18.2,72.9,62.6,Data Structures,Dynamic Programming,75.2,61.1,Medium Risk
+STU1233,Nikhil Singh,Electronics & Communication,8,47.6,3.5,40.0,45.9,Algorithms,Asymptotic Analysis,42.3,38.0,High Risk
+STU1234,Alex Reddy,Data Science,4,87.4,17.1,90.9,77.6,Linear Algebra,,97.7,87.3,Low Risk
+STU1235,Liam Bose,Mechanical Engineering,6,70.4,8.0,38.3,44.3,Database Systems,ACID Transactions,40.7,42.9,Medium Risk
+STU1236,Varun Williams,Information Technology,3,73.6,7.7,45.9,43.6,Data Structures,Linked Lists,43.6,43.7,Medium Risk
+STU1237,Alex Bose,Information Technology,3,80.7,6.6,66.2,62.3,Algorithms,Greedy Algorithms,62.3,50.1,Medium Risk
+STU1238,Pooja Deshmukh,Mechanical Engineering,5,81.1,12.2,66.4,70.2,Algorithms,Greedy Algorithms,76.0,64.1,Medium Risk
+STU1239,Manish Joshi,Information Technology,6,36.7,2.2,44.1,22.7,Data Structures,Graph Traversal,58.0,21.4,High Risk
+STU1240,Jordan Williams,Computer Science,6,86.0,10.3,57.1,66.3,Calculus,Taylor Series,61.6,64.4,Medium Risk
+STU1241,Priya Miller,Mechanical Engineering,3,80.3,5.6,45.3,45.5,Database Systems,Normalization (BCNF),44.7,40.3,Medium Risk
+STU1242,Nikhil Brown,Electronics & Communication,4,80.5,10.4,64.9,58.6,Linear Algebra,Eigenvalues & Eigenvectors,69.0,63.6,Medium Risk
+STU1243,Tanvi Kulkarni,Computer Science,5,71.0,6.3,39.1,37.0,Algorithms,Greedy Algorithms,41.3,42.4,Medium Risk
+STU1244,Taylor Deshmukh,Data Science,6,82.2,6.3,56.1,58.2,Operating Systems,Process Synchronization,66.8,70.5,Medium Risk
+STU1245,Sanya Sharma,Electronics & Communication,5,55.7,6.2,41.0,28.0,Data Structures,Linked Lists,47.8,36.6,High Risk
+STU1246,Emma Davis,Computer Science,7,61.9,11.6,67.0,66.1,Linear Algebra,Vector Spaces,67.8,70.5,Medium Risk
+STU1247,Sanya Chopra,Information Technology,2,72.5,9.9,65.5,63.2,Data Structures,Linked Lists,73.9,69.9,Medium Risk
+STU1248,Emma Nair,Computer Science,1,50.5,10.8,81.9,68.2,Algorithms,Asymptotic Analysis,71.0,66.8,High Risk
+STU1249,Diya Jones,Mechanical Engineering,7,75.6,12.3,71.2,64.8,Algorithms,Divide & Conquer,65.2,75.0,Medium Risk
+STU1250,Meera Davis,Computer Science,2,68.0,8.9,58.6,58.9,Linear Algebra,Orthogonality,71.0,54.7,Medium Risk

@@ -1,0 +1,28 @@
+# ==============================================================================
+# Edu Track AI - Reverse Proxy & TLS 1.3 Configuration (Caddy)
+# Enforces HTTPS with TLS 1.3, modern security headers, and WebSocket support
+# for Streamlit behind a reverse proxy.
+# ==============================================================================
+
+edutrack.example.com {
+    # Enforce TLS 1.3 only in transit
+    tls {
+        protocols tls1.3
+    }
+
+    # Security response headers
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "geolocation=(), microphone=(), camera=()"
+        -Server
+    }
+
+    # Proxy to internal Streamlit server
+    reverse_proxy 127.0.0.1:8501 {
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Real-IP {remote_host}
+    }
+}
