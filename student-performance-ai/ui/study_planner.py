@@ -12,6 +12,7 @@ Features:
    and metric deltas.
 """
 
+import html
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 import pandas as pd
@@ -155,13 +156,17 @@ def render_study_planner_view(
             for idx, wt in enumerate(weak_topics, 1):
                 prio = wt.get("priority", "Medium")
                 prio_color = "#EF4444" if prio == "High" else "#F59E0B" if prio == "Medium" else "#10B981"
+                safe_prio = html.escape(str(prio), quote=True)
+                safe_subj = html.escape(str(wt.get("subject", "")), quote=True)
+                safe_topic = html.escape(str(wt.get("topic", "")), quote=True)
+                safe_reason = html.escape(str(wt.get("reason", "")), quote=True)
 
                 with st.container():
                     st.markdown(
                         f"<div style='border-left: 5px solid {prio_color}; padding: 12px; margin-bottom: 12px; background: #fdfdfd; border-radius: 6px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);'>"
-                        f"<span style='float: right; background: {prio_color}25; color: {prio_color}; font-weight: bold; padding: 2px 8px; border-radius: 12px;'>Priority: {prio}</span>"
-                        f"<h4 style='margin: 0 0 6px 0;'>#{idx}. {wt.get('subject')}: <strong>{wt.get('topic')}</strong></h4>"
-                        f"<p style='margin: 0; color: #4B5563;'>• <strong>Current Mastery:</strong> {wt.get('current_score_pct', 0.0):.1f}% &nbsp;|&nbsp; <strong>Diagnostic Reason:</strong> {wt.get('reason')}</p>"
+                        f"<span style='float: right; background: {prio_color}25; color: {prio_color}; font-weight: bold; padding: 2px 8px; border-radius: 12px;'>Priority: {safe_prio}</span>"
+                        f"<h4 style='margin: 0 0 6px 0;'>#{idx}. {safe_subj}: <strong>{safe_topic}</strong></h4>"
+                        f"<p style='margin: 0; color: #4B5563;'>• <strong>Current Mastery:</strong> {wt.get('current_score_pct', 0.0):.1f}% &nbsp;|&nbsp; <strong>Diagnostic Reason:</strong> {safe_reason}</p>"
                         f"</div>",
                         unsafe_allow_html=True
                     )
@@ -345,11 +350,13 @@ def render_study_planner_view(
         st.markdown("##### 📈 Intervention Trajectory Analysis")
         traj = prog_result.get("trajectory", "Steady")
         badge_color = "#10B981" if traj == "Improving" else "#F59E0B" if traj == "Steady" else "#EF4444"
+        safe_traj = html.escape(str(traj), quote=True)
+        safe_summary = html.escape(str(prog_result.get("summary", "")), quote=True)
 
         st.markdown(
             f"<div style='border: 2px solid {badge_color}; background-color: {badge_color}15; padding: 12px; border-radius: 8px; margin-bottom: 15px;'>"
-            f"<h3 style='margin: 0; color: {badge_color};'>Student Trajectory: {traj}</h3>"
-            f"<p style='margin: 6px 0 0 0; font-size: 1rem;'>{prog_result.get('summary', '')}</p>"
+            f"<h3 style='margin: 0; color: {badge_color};'>Student Trajectory: {safe_traj}</h3>"
+            f"<p style='margin: 6px 0 0 0; font-size: 1rem;'>{safe_summary}</p>"
             f"</div>",
             unsafe_allow_html=True
         )

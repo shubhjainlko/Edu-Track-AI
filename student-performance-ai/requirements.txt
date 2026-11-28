@@ -27,3 +27,7 @@ locust>=2.24.0
 # AI Integration & Environment Configuration
 google-genai>=1.0.0
 python-dotenv>=1.0.1
+
+# Database & Production PostgreSQL Support
+SQLAlchemy>=2.0.0
+psycopg2-binary>=2.9.9

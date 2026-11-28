@@ -192,8 +192,9 @@ def render_intervention_tracker_view(
         else:
             st.markdown(f"**{len(records)} intervention(s) found.**")
 
-            # Export button
-            df_export = pd.DataFrame(records)
+            # Export button (formula-injection neutralized)
+            from src.security.sanitization import sanitize_dataframe_for_csv
+            df_export = sanitize_dataframe_for_csv(pd.DataFrame(records))
             st.download_button(
                 "⬇️ Download as CSV",
                 data=df_export.to_csv(index=False),

@@ -401,12 +401,17 @@ def export_report_to_csv(
 
     # 1. Check if report_data has a DataFrame to_csv method
     if hasattr(report_data, "to_csv"):
-        report_data.to_csv(str(dest_path), index=False)
+        try:
+            from src.security.sanitization import sanitize_dataframe_for_csv
+            sanitize_dataframe_for_csv(report_data).to_csv(str(dest_path), index=False)
+        except Exception:
+            report_data.to_csv(str(dest_path), index=False)
         return str(dest_path)
 
     # 2. Try using pandas if available
     try:
         import pandas as pd
+        from src.security.sanitization import sanitize_dataframe_for_csv
         if isinstance(report_data, list):
             df = pd.DataFrame(report_data)
         elif isinstance(report_data, dict):
@@ -419,7 +424,7 @@ def export_report_to_csv(
                 df = pd.DataFrame([report_data])
         else:
             df = pd.DataFrame(report_data)
-        df.to_csv(str(dest_path), index=False)
+        sanitize_dataframe_for_csv(df).to_csv(str(dest_path), index=False)
         return str(dest_path)
     except (ImportError, Exception):
         pass
@@ -455,6 +460,66 @@ def _esc(val: Any, default: str = "—") -> str:
     if val is None or (isinstance(val, str) and not val.strip()):
         return html.escape(default, quote=True)
     return html.escape(str(val), quote=True)
+
+
+def build_sanitized_summary_csv(records: List[Dict[str, Any]]) -> bytes:
+    """
+    Serialize summary records into UTF-8 CSV bytes with spreadsheet formula-injection
+    prefixes (=, +, -, @, \\t, \\r) neutralized.
+    """
+    import pandas as pd
+    from src.security.sanitization import sanitize_dataframe_for_csv
+
+    if not records:
+        return b""
+    df = pd.DataFrame(records)
+    safe_df = sanitize_dataframe_for_csv(df)
+    return safe_df.to_csv(index=False).encode("utf-8")
+
+
+def build_escaped_html_summary_report(
+    title: str,
+    subtitle: str,
+    rows: List[Dict[str, Any]],
+) -> str:
+    """
+    Build a self-contained, XSS-safe HTML summary report escaping all dynamic
+    titles, column headers, and cell values via html.escape().
+    """
+    safe_title = _esc(title, "Edu Track AI Summary Report")
+    safe_subtitle = _esc(subtitle, "")
+
+    if not rows:
+        table_html = "<p>No records available for this summary.</p>"
+    else:
+        headers = list(rows[0].keys())
+        th_cells = "".join(f"<th>{_esc(h)}</th>" for h in headers)
+        body_rows = []
+        for r in rows:
+            tds = "".join(f"<td>{_esc(r.get(h))}</td>" for h in headers)
+            body_rows.append(f"<tr>{tds}</tr>")
+        table_html = (
+            f"<table><thead><tr>{th_cells}</tr></thead>"
+            f"<tbody>{''.join(body_rows)}</tbody></table>"
+        )
+
+    return (
+        "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'/>"
+        f"<title>{safe_title}</title>"
+        "<style>body{font-family:Inter,Arial,sans-serif;background:#F3F4F6;color:#1F2937;padding:24px;}"
+        ".card{background:#FFFFFF;border:1px solid #E5E7EB;padding:20px;max-width:1100px;margin:auto;}"
+        "h1{color:#0B3B60;margin:0 0 6px 0;}p.sub{color:#4B5563;margin:0 0 16px 0;}"
+        "table{width:100%;border-collapse:collapse;font-size:13px;}"
+        "th,td{border:1px solid #E5E7EB;padding:8px 10px;text-align:left;}"
+        "th{background:#0B3B60;color:#FFFFFF;}"
+        ".notice{margin-top:16px;padding:10px 12px;background:#EEF2FF;border-left:4px solid #6366F1;font-size:12px;}"
+        "</style></head><body><div class='card'>"
+        f"<h1>{safe_title}</h1><p class='sub'>{safe_subtitle}</p>"
+        f"{table_html}"
+        "<div class='notice'><strong>Decision-Support Notice:</strong> "
+        "Predictions and risk indicators are assistive signals to support advising and study planning, never punitive judgments.</div>"
+        "</div></body></html>"
+    )
 
 
 def render_student_summary_html(

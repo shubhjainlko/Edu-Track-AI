@@ -943,24 +943,33 @@ def get_faculty_records(
     section: Optional[str] = None,
     subject_code: Optional[str] = None,
     student_id: Optional[str] = None,
+    cluster_id: Optional[str] = None,
+    search_query: Optional[str] = None,
+    limit: int = 100,
     db_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """
     Retrieve saved attendance and exam mark records (Mid-Sem, End-Sem, CCA, etc.)
-    with student names/sections and composite average percentages.
+    with student names, sections, clusters, and composite average percentages.
     """
     init_db(db_path)
+    safe_limit = max(10, min(int(limit or 100), 500))
     conditions_stu: List[str] = []
     params_stu: List[Any] = []
 
+    if cluster_id and str(cluster_id).strip() and str(cluster_id).strip() != "All":
+        conditions_stu.append("COALESCE(s.cluster_id, 'Cluster-1') = ?")
+        params_stu.append(str(cluster_id).strip())
     if section and str(section).strip() and str(section).strip() != "All":
         conditions_stu.append("COALESCE(s.section, 'Sec-A') = ?")
         params_stu.append(str(section).strip())
     if student_id and str(student_id).strip():
         conditions_stu.append("s.student_id = ?")
         params_stu.append(str(student_id).strip())
-
-    stu_where = f"WHERE {' AND '.join(conditions_stu)}" if conditions_stu else ""
+    if search_query and str(search_query).strip():
+        like = f"%{str(search_query).strip()}%"
+        conditions_stu.append("(s.student_id LIKE ? OR s.full_name LIKE ?)")
+        params_stu.extend([like, like])
 
     att_conds = list(conditions_stu)
     att_params = list(params_stu)
@@ -981,15 +990,16 @@ def get_faculty_records(
             dict(r)
             for r in conn.execute(
                 f"""
-                SELECT a.id, a.student_id, s.full_name, COALESCE(a.section, s.section, 'Sec-A') AS section,
+                SELECT a.id, a.student_id, s.full_name, COALESCE(s.cluster_id, 'Cluster-1') AS cluster_id,
+                       COALESCE(a.section, s.section, 'Sec-A') AS section,
                        a.subject_code, a.session_date, a.status
                 FROM attendance_records a
                 JOIN students s ON a.student_id = s.student_id
                 {att_where}
                 ORDER BY a.session_date DESC, a.id DESC
-                LIMIT 100;
+                LIMIT ?;
                 """,
-                att_params,
+                att_params + [safe_limit],
             ).fetchall()
         ]
 
@@ -997,15 +1007,16 @@ def get_faculty_records(
             dict(r)
             for r in conn.execute(
                 f"""
-                SELECT ar.id, ar.student_id, s.full_name, COALESCE(s.section, 'Sec-A') AS section,
+                SELECT ar.id, ar.student_id, s.full_name, COALESCE(s.cluster_id, 'Cluster-1') AS cluster_id,
+                       COALESCE(s.section, 'Sec-A') AS section,
                        ar.subject_code, ar.assessment_type, ar.marks_obtained, ar.max_marks, ar.recorded_date
                 FROM academic_records ar
                 JOIN students s ON ar.student_id = s.student_id
                 {mark_where}
                 ORDER BY ar.recorded_date DESC, ar.id DESC
-                LIMIT 100;
+                LIMIT ?;
                 """,
-                mark_params,
+                mark_params + [safe_limit],
             ).fetchall()
         ]
 

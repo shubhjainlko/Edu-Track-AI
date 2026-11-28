@@ -1,0 +1,23 @@
+{
+  "appId": "ai.edutrack.portal",
+  "appName": "Edu Track AI",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "server": {
+    "url": "https://your-edutrack-deployment.example.com",
+    "cleartext": false,
+    "allowNavigation": [
+      "*.edutrack.example.com",
+      "www.youtube.com"
+    ]
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true
+  },
+  "ios": {
+    "contentInset": "automatic",
+    "scrollEnabled": true
+  }
+}
+

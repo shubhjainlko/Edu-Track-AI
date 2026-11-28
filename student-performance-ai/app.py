@@ -16,12 +16,18 @@ from typing import Dict, Any, List, Optional
 import pandas as pd
 import streamlit as st
 
+_favicon_path = Path(__file__).resolve().parent / "static" / "favicon.ico"
+try:
+    st.set_option("server.enableStaticServing", True)
+except Exception:
+    pass
+
 # Configure page metadata
 st.set_page_config(
-    page_title="Edu Track AI — Student Academic Platform",
-    page_icon="🎓",
+    page_title="Edu Track AI",
+    page_icon=str(_favicon_path) if _favicon_path.exists() else "static/favicon.ico",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
 # Project root path resolution
@@ -89,9 +95,15 @@ try:
     from ui.chatbot import render_role_chatbot
     from ui.styles import (
         inject_custom_css,
+        render_about_section,
+        render_capabilities_trust_grid,
+        render_ecosystems_and_modules_section,
         render_hero_banner,
+        render_outcome_overview_section,
+        render_platform_modules_section,
         render_risk_badge,
         render_section_header,
+        render_shell_header,
         render_top_kpi_row,
     )
     from src.eda import compare_cohorts
@@ -198,6 +210,39 @@ def load_student_dataframe() -> pd.DataFrame:
     return df
 
 
+@st.cache_data(ttl=120, show_spinner=False)
+def get_cached_batch_predictions(df_students: pd.DataFrame) -> pd.DataFrame:
+    """Cache cohort-wide ML batch predictions so KPI cards do not re-run inference on every rerun."""
+    if df_students is None or df_students.empty:
+        return pd.DataFrame()
+    return predict_batch(df_students)
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def get_cached_users_list(db_path_str: str) -> List[Dict[str, Any]]:
+    """Cached SQLite user list for Admin Panel."""
+    return list_users(db_path=Path(db_path_str))
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def get_cached_subjects_list(db_path_str: str) -> List[Dict[str, Any]]:
+    """Cached SQLite subject list for Admin Panel."""
+    return list_subjects(db_path=Path(db_path_str))
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def get_cached_audit_logs_list(db_path_str: str, limit: int = 100) -> List[Dict[str, Any]]:
+    """Cached SQLite audit log query for Admin Panel."""
+    from src.db import list_audit_logs
+    return list_audit_logs(limit=limit, db_path=Path(db_path_str))
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def get_cached_cluster_cohort_df(csv_path_str: str) -> pd.DataFrame:
+    """Cached cluster cohort CSV loader."""
+    return pd.read_csv(csv_path_str)
+
+
 # ---------------------------------------------------------
 # Session Authentication State & Hard Login Gate
 # ---------------------------------------------------------
@@ -211,12 +256,10 @@ _LOCAL_TEST_ACCOUNTS = (
 )
 
 
-def _ensure_local_test_accounts(db_path: Path) -> None:
-    """
-    Seed required student records (STU201 and STU216-STU221) first, then idempotently
-    seed the local test accounts with Argon2id hashes. Uses NULL (None) for non-student
-    student_id values to satisfy SQLite FOREIGN KEY and UNIQUE constraints.
-    """
+@st.cache_resource
+def _ensure_local_test_accounts_cached(db_path_str: str) -> bool:
+    """Run local test account & risk-student seeding once per process/database path."""
+    db_path = Path(db_path_str)
     init_db(db_path)
 
     # 1. Ensure referenced student_id records exist in `students` BEFORE inserting `users`
@@ -239,7 +282,7 @@ def _ensure_local_test_accounts(db_path: Path) -> None:
     except Exception:
         pass
 
-    # 2. Idempotently insert the 3 local test accounts
+    # 2. Idempotently insert the local test accounts
     with get_connection(db_path) as conn:
         for uname, raw_pwd, role, fname, sid in _LOCAL_TEST_ACCOUNTS:
             clean_sid = str(sid).strip() if (role == "Student" and sid and str(sid).strip()) else None
@@ -262,6 +305,12 @@ def _ensure_local_test_accounts(db_path: Path) -> None:
                 """,
                 (uname, pw_hash, role, fname, clean_sid),
             )
+    return True
+
+
+def _ensure_local_test_accounts(db_path: Path) -> None:
+    """Idempotently ensure local test accounts exist (cached once per DB path)."""
+    _ensure_local_test_accounts_cached(str(Path(db_path).resolve()))
 
 
 def _verify_login_credentials(identifier: str, password: str, db_path: Path) -> Optional[Dict[str, Any]]:
@@ -337,7 +386,10 @@ if st.session_state.get("logged_in_user") is None:
         unsafe_allow_html=True,
     )
 
-    # Section 1: Institutional Hero Overview (no internal dataset/model directory pills pre-login)
+    # Fixed Left Rail + Sticky White Top Header
+    render_shell_header(cta_href="#role-portal-access", cta_label="Launch Dashboard ↗")
+
+    # Institutional Hero Overview (no internal dataset/model directory pills pre-login)
     render_hero_banner(
         title="Edu Track AI",
         subtitle="University Academic Analytics, Early-Warning Decision Support & Personalized Learning Portal",
@@ -345,22 +397,45 @@ if st.session_state.get("logged_in_user") is None:
         show_technical_pills=False,
     )
 
-    st.markdown("---")
-
-    # Section 2: Role-Specific Login Tabs
+    # Top Login Bar with 3 Role Toggles (Admin, Staff / Faculty, Student)
+    st.markdown('<div id="role-portal-access"></div>', unsafe_allow_html=True)
     render_section_header(
         "Role-Based Portal Access",
-        "Select your institutional role tab to sign in securely with Argon2id verification.",
+        "Choose your role toggle below to sign in securely with Argon2id verification.",
     )
 
-    tab_admin_login, tab_staff_login, tab_student_login = st.tabs([
-        "🛡️ Admin Panel",
-        "👨‍🏫 Staff / Faculty Login",
-        "🎓 Student Login",
-    ])
+    st.session_state.setdefault("login_role_toggle", "Admin")
+    t_col1, t_col2, t_col3 = st.columns(3)
+    with t_col1:
+        if st.button(
+            "🛡️ Admin",
+            key="toggle_login_admin",
+            type="primary" if st.session_state["login_role_toggle"] == "Admin" else "secondary",
+            use_container_width=True,
+        ):
+            st.session_state["login_role_toggle"] = "Admin"
+            st.rerun()
+    with t_col2:
+        if st.button(
+            "👨‍🏫 Staff / Faculty",
+            key="toggle_login_staff",
+            type="primary" if st.session_state["login_role_toggle"] == "Staff / Faculty" else "secondary",
+            use_container_width=True,
+        ):
+            st.session_state["login_role_toggle"] = "Staff / Faculty"
+            st.rerun()
+    with t_col3:
+        if st.button(
+            "🎓 Student",
+            key="toggle_login_student",
+            type="primary" if st.session_state["login_role_toggle"] == "Student" else "secondary",
+            use_container_width=True,
+        ):
+            st.session_state["login_role_toggle"] = "Student"
+            st.rerun()
 
     def _render_role_login_tab(tab_key: str, heading: str, desc: str, allowed_roles: tuple, demo_email: str, demo_pwd: str) -> None:
-        _, mid_col, _ = st.columns([0.6, 1.8, 0.6])
+        _, mid_col, _ = st.columns([0.5, 2.0, 0.5])
         with mid_col:
             with st.container(border=True):
                 st.markdown(f"#### {heading}")
@@ -369,19 +444,36 @@ if st.session_state.get("logged_in_user") is None:
                     u_input = st.text_input("Email / Username", placeholder=f"e.g. {demo_email}", key=f"u_{tab_key}")
                     p_input = st.text_input("Password", type="password", placeholder="Enter your password", key=f"p_{tab_key}")
                     if st.form_submit_button("Sign In", type="primary", use_container_width=True):
-                        user = _verify_login_credentials(u_input, p_input, db_path=get_db_path())
-                        if not user:
-                            st.error("Invalid email/username or password.")
-                        elif user["role"] not in allowed_roles:
-                            st.error(f"Account role '{user['role']}' is not authorized for this portal tab.")
+                        import time as _time
+                        now_ts = _time.time()
+                        lock_until = float(st.session_state.get("login_lockout_until", 0.0))
+                        if now_ts < lock_until:
+                            rem = int(lock_until - now_ts) + 1
+                            st.error(f"Too many failed sign-in attempts. Please wait {rem}s before trying again.")
                         else:
-                            _complete_login(user)
-                            st.rerun()
+                            user = _verify_login_credentials(u_input, p_input, db_path=get_db_path())
+                            if not user:
+                                fails = int(st.session_state.get("login_failed_attempts", 0)) + 1
+                                st.session_state["login_failed_attempts"] = fails
+                                if fails >= 5:
+                                    st.session_state["login_lockout_until"] = now_ts + 60.0
+                                    st.session_state["login_failed_attempts"] = 0
+                                    st.error("Too many failed sign-in attempts. Login temporarily locked for 60s.")
+                                else:
+                                    st.error("Invalid email/username or password.")
+                            elif user["role"] not in allowed_roles:
+                                st.error(f"Account role '{user['role']}' is not authorized for this portal tab.")
+                            else:
+                                st.session_state["login_failed_attempts"] = 0
+                                st.session_state["login_lockout_until"] = 0.0
+                                _complete_login(user)
+                                st.rerun()
 
                 with st.expander("🔑 Local Test Credentials (Localhost Only)", expanded=False):
                     st.caption(f"Email / Username: `{demo_email}` • Password: `{demo_pwd}`")
 
-    with tab_admin_login:
+    active_toggle = st.session_state["login_role_toggle"]
+    if active_toggle == "Admin":
         _render_role_login_tab(
             "admin",
             "Admin Panel Login",
@@ -390,8 +482,7 @@ if st.session_state.get("logged_in_user") is None:
             "admin@edutrack.local",
             "AdminPass@123",
         )
-
-    with tab_staff_login:
+    elif active_toggle == "Staff / Faculty":
         _render_role_login_tab(
             "staff",
             "Staff / Faculty Login",
@@ -400,8 +491,7 @@ if st.session_state.get("logged_in_user") is None:
             "teacher.sec@edutrack.local",
             "TeacherPass@123",
         )
-
-    with tab_student_login:
+    else:
         _render_role_login_tab(
             "student",
             "Student Self-Service Login",
@@ -410,30 +500,30 @@ if st.session_state.get("logged_in_user") is None:
             "aarav.sharma@edutrack.local",
             "StudentPass@123",
         )
-        _, stu_note_col, _ = st.columns([0.6, 1.8, 0.6])
+        _, stu_note_col, _ = st.columns([0.5, 2.0, 0.5])
         with stu_note_col:
             st.caption("High-Risk Student Test Account (`STU216`): `ishaan.verma@edutrack.local` / `StudentPass@123`")
 
     st.markdown("---")
 
-    # Section 3: Core System Capabilities
-    render_section_header("Core System Capabilities", "Modular academic workflows built for educators, administrators, and learners.")
-    c_cap1, c_cap2, c_cap3 = st.columns(3, gap="medium")
-    with c_cap1:
-        with st.container(border=True):
-            st.markdown("##### 📋 Attendance & Exam Telemetry")
-            st.write("Track section attendance and Mid-Sem, End-Sem, and CCA assessments in SQLite with range validation.")
-    with c_cap2:
-        with st.container(border=True):
-            st.markdown("##### 📈 Early-Warning ML Analytics")
-            st.write("Forecast exam marks, surface multi-tier risk flags, and inspect cohort archetypes without data leakage.")
-    with c_cap3:
-        with st.container(border=True):
-            st.markdown("##### 🎯 Personalized Learning Plans")
-            st.write("Diagnose weak topics and generate 6-day study timetables, practice sets, and weekly recovery targets.")
+    # Section 1: AI Capabilities & Trust Grid (3x2)
+    render_capabilities_trust_grid()
+
+    # Section 2: Platform Modules (Split View)
+    render_platform_modules_section()
+
+    # Section 3: About Edu Track AI
+    render_about_section()
+
+    # Section 4: Outcome Overview (Metrics & Carousel)
+    render_outcome_overview_section()
+
+    # Section 5: Ecosystems & Tracking Modules
+    render_ecosystems_and_modules_section()
 
     st.markdown("---")
 
+    st.markdown('<div id="decision-support-notice"></div>', unsafe_allow_html=True)
     # Section 4: Decision-Support Notice
     with st.container(border=True):
         st.info(
@@ -441,6 +531,7 @@ if st.session_state.get("logged_in_user") is None:
             "assistive early-warning signals to guide supportive mentoring and study planning—never punitive or final judgments."
         )
 
+    st.markdown('<div id="portal-assistant"></div>', unsafe_allow_html=True)
     st.markdown("---")
     render_role_chatbot(
         scope_key="login",
@@ -569,6 +660,13 @@ st.sidebar.caption("Edu Track AI • Decision Support Portal")
 # VIEW: Teacher / Educator View
 # ---------------------------------------------------------
 if selected_role == "Teacher":
+    try:
+        from src.security.rbac import PERM_VIEW_COHORT_ANALYTICS
+        require_permission(auth_user, PERM_VIEW_COHORT_ANALYTICS)
+    except PermissionDeniedError as perm_err:
+        st.error(str(perm_err))
+        st.stop()
+
     render_hero_banner(
         title="Edu Track AI — Faculty & Staff Portal",
         subtitle="Attendance tracking, Mid-Sem / End-Sem / CCA grading, and early-warning advising.",
@@ -584,7 +682,7 @@ if selected_role == "Teacher":
         st.warning("No student records found in the database. Please visit the Admin view to seed dataset.")
     else:
         with st.container(border=True):
-            render_top_kpi_row(df_students, predict_batch_fn=predict_batch)
+            render_top_kpi_row(df_students, predict_batch_fn=get_cached_batch_predictions)
         with st.expander("🤖 Faculty AI Teaching & Advising Assistant", expanded=False):
             render_role_chatbot(
                 scope_key="faculty",
@@ -641,7 +739,7 @@ if selected_role == "Teacher":
             # Batch evaluate risk & predicted marks if not present
             with st.spinner("Evaluating cohort risk metrics..."):
                 if "risk_tier" not in df_students.columns or "predicted_marks" not in df_students.columns:
-                    df_cohort = predict_batch(df_students)
+                    df_cohort = get_cached_batch_predictions(df_students)
                 else:
                     df_cohort = df_students.copy()
 
@@ -658,6 +756,35 @@ if selected_role == "Teacher":
             col2.metric("High-Risk Alerts", f"{high_risk_count}", delta=f"-{high_risk_count} needing help", delta_color="inverse")
             col3.metric("Cohort Average Score", f"{avg_score:.1f}%")
             col4.metric("Average Attendance", f"{avg_att:.1f}%")
+
+            from src.security.rbac import PERM_EXPORT_REPORTS, has_permission
+            if has_permission(auth_user.get("role"), PERM_EXPORT_REPORTS):
+                from src.reports import build_escaped_html_summary_report, build_sanitized_summary_csv
+                export_cols = [c for c in ("student_id", "full_name", "name", "department", "section", "attendance_pct", "predicted_marks", "risk_tier") if c in df_cohort.columns]
+                cohort_rows = df_cohort[export_cols].head(250).to_dict(orient="records")
+                fc1, fc2 = st.columns(2)
+                with fc1:
+                    st.download_button(
+                        "📥 Download Cohort Summary (CSV)",
+                        data=build_sanitized_summary_csv(cohort_rows),
+                        file_name="edutrack_faculty_cohort_summary.csv",
+                        mime="text/csv",
+                        key="fac_dl_cohort_csv",
+                        use_container_width=True,
+                    )
+                with fc2:
+                    st.download_button(
+                        "📄 Download Cohort Summary (HTML)",
+                        data=build_escaped_html_summary_report(
+                            "Edu Track AI — Faculty Cohort Summary",
+                            f"Total Students: {total_students} | High-Risk Alerts: {high_risk_count}",
+                            cohort_rows,
+                        ),
+                        file_name="edutrack_faculty_cohort_summary.html",
+                        mime="text/html",
+                        key="fac_dl_cohort_html",
+                        use_container_width=True,
+                    )
 
             st.markdown("---")
 
@@ -944,6 +1071,81 @@ elif selected_role == "Student":
                 e3.metric("End-Sem", exam_latest.get("End-Sem", "Pending"))
                 e4.metric("CCA", exam_latest.get("CCA", "Pending"))
 
+            # Student "What-If" Grade & Attendance Simulator (isolated @st.fragment + st.form)
+            @st.fragment
+            def _render_student_what_if_simulator() -> None:
+                from src.recommendations import simulate_student_what_if
+
+                with st.container(border=True):
+                    st.markdown("#### 🎛️ Personal What-If Grade & Attendance Simulator")
+                    st.caption("Assistive decision-support estimate scoped strictly to your profile.")
+                    with st.form("student_what_if_form", clear_on_submit=False):
+                        w1, w2 = st.columns(2)
+                        with w1:
+                            tgt_att = st.slider(
+                                "Target Attendance (%)",
+                                min_value=0.0,
+                                max_value=100.0,
+                                value=float(student_data.get("attendance_pct", 75.0) or 75.0),
+                                step=0.5,
+                                key=f"whatif_att_{active_student_id}",
+                            )
+                        with w2:
+                            tgt_assess = st.slider(
+                                "Target Upcoming Assessment Score (%)",
+                                min_value=0.0,
+                                max_value=100.0,
+                                value=float(student_data.get("final_exam_score", 70.0) or 70.0),
+                                step=0.5,
+                                key=f"whatif_assess_{active_student_id}",
+                            )
+                        st.form_submit_button("Preview Decision-Support Estimate", type="primary")
+
+                    sim = simulate_student_what_if(student_data, tgt_att, tgt_assess)
+                    s1, s2, s3 = st.columns(3)
+                    s1.metric("Estimated Standing", f"{sim['estimated_score_pct']:.1f}%", delta=f"{sim['score_delta']:+.1f}%")
+                    s2.metric("Estimated Risk Tier", sim["estimated_risk_tier"])
+                    s3.metric("Suggested Study Hours", f"{sim['recommended_weekly_hours']:.0f} hrs/wk")
+                    st.info(sim["updated_study_focus"])
+
+            _render_student_what_if_simulator()
+
+            # One-Click Downloadable Personal Summary Report (HTML-escaped & CSV-formula-safe)
+            from src.reports import build_escaped_html_summary_report, build_sanitized_summary_csv
+
+            personal_summary_rows = [{
+                "student_id": active_student_id,
+                "full_name": plan.get("full_name", ""),
+                "subject": plan.get("subject", ""),
+                "attendance_pct": att_pct_db,
+                "mid_sem": exam_latest.get("Mid-Sem", "Pending"),
+                "end_sem": exam_latest.get("End-Sem", "Pending"),
+                "cca": exam_latest.get("CCA", "Pending"),
+                "support_priority": plan.get("priority_level", "Medium"),
+                "focus_topic": plan.get("diagnosed_weakness", {}).get("topic", ""),
+            }]
+            dl_c1, dl_c2 = st.columns(2)
+            with dl_c1:
+                st.download_button(
+                    "📥 Download My Summary (CSV)",
+                    data=build_sanitized_summary_csv(personal_summary_rows),
+                    file_name=f"edutrack_summary_{active_student_id}.csv",
+                    mime="text/csv",
+                    use_container_width=True,
+                )
+            with dl_c2:
+                st.download_button(
+                    "📄 Download My Summary (HTML)",
+                    data=build_escaped_html_summary_report(
+                        f"Edu Track AI — Personal Academic Summary ({active_student_id})",
+                        f"Student: {plan.get('full_name', '')} | Focus: {plan.get('diagnosed_weakness', {}).get('topic', '')}",
+                        personal_summary_rows,
+                    ),
+                    file_name=f"edutrack_summary_{active_student_id}.html",
+                    mime="text/html",
+                    use_container_width=True,
+                )
+
             st.info(plan["student_action_plan"])
 
             st.markdown("### 📌 Primary Learning Intervention Focus")
@@ -1076,8 +1278,23 @@ else:
         db_path = get_db_path()
         df_students = load_student_dataframe()
 
+        from src.db import resolve_database_config
+        db_cfg = resolve_database_config()
         with st.container(border=True):
-            render_top_kpi_row(df_students, predict_batch_fn=predict_batch)
+            sh_col1, sh_col2, sh_col3 = st.columns([2.2, 1.2, 1.2])
+            with sh_col1:
+                st.markdown("##### 🛡️ System Health & Security")
+                if db_cfg["backend"] == "postgresql":
+                    st.success(f"🟢 Connected to PostgreSQL (Production) — `{db_cfg['masked_url']}`")
+                else:
+                    st.warning("🟡 Connected to SQLite (Local Storage)")
+            with sh_col2:
+                st.metric("Auth & RBAC", "Argon2id + Strict", delta="Active")
+            with sh_col3:
+                st.metric("ML Readiness", f"{_loaded_cnt} / 3", delta="Online" if _loaded_cnt == 3 else "Partial")
+
+        with st.container(border=True):
+            render_top_kpi_row(df_students, predict_batch_fn=get_cached_batch_predictions)
 
         tab_u, tab_s, tab_seed, tab_sys, tab_audit = st.tabs([
             "👥 Users & Roles",
@@ -1090,7 +1307,7 @@ else:
         with tab_u:
             with st.container(border=True):
                 st.markdown("#### Registered Accounts")
-                users_list = list_users(db_path=db_path)
+                users_list = get_cached_users_list(str(db_path))
                 st.dataframe(pd.DataFrame(users_list), use_container_width=True)
 
                 col_cu, col_du = st.columns(2, gap="medium")
@@ -1153,7 +1370,7 @@ else:
                 st.markdown("#### Cluster Cohort & Section Explorer")
                 cluster_csv = _project_root / "dataset" / "cluster_cohort_15.csv"
                 if cluster_csv.exists():
-                    df_cluster = pd.read_csv(cluster_csv)
+                    df_cluster = get_cached_cluster_cohort_df(str(cluster_csv))
                     sec_opts = ["All"] + sorted(df_cluster["section"].dropna().unique().tolist())
                     subj_opts = ["All"] + sorted(df_cluster["subject"].dropna().unique().tolist())
                     f1, f2 = st.columns(2)
@@ -1171,9 +1388,38 @@ else:
                     st.dataframe(df_students, use_container_width=True, hide_index=True)
 
                 st.markdown("#### 📚 Registered Curriculum Subjects")
-                subj_rows = list_subjects(db_path=db_path)
+                subj_rows = get_cached_subjects_list(str(db_path))
                 if subj_rows:
                     st.dataframe(pd.DataFrame(subj_rows), use_container_width=True, hide_index=True)
+
+                from src.security.rbac import PERM_EXPORT_REPORTS, has_permission
+                if has_permission(auth_user.get("role"), PERM_EXPORT_REPORTS) and not df_students.empty:
+                    from src.reports import build_escaped_html_summary_report, build_sanitized_summary_csv
+                    adm_cols = [c for c in ("student_id", "full_name", "department", "semester", "section", "cluster_id", "status") if c in df_students.columns]
+                    adm_rows = df_students[adm_cols].head(250).to_dict(orient="records")
+                    ac1, ac2 = st.columns(2)
+                    with ac1:
+                        st.download_button(
+                            "📥 Download Admin Cohort Summary (CSV)",
+                            data=build_sanitized_summary_csv(adm_rows),
+                            file_name="edutrack_admin_cohort_summary.csv",
+                            mime="text/csv",
+                            key="adm_dl_cohort_csv",
+                            use_container_width=True,
+                        )
+                    with ac2:
+                        st.download_button(
+                            "📄 Download Admin Cohort Summary (HTML)",
+                            data=build_escaped_html_summary_report(
+                                "Edu Track AI — Admin Institutional Summary",
+                                f"Active Students: {len(df_students)}",
+                                adm_rows,
+                            ),
+                            file_name="edutrack_admin_cohort_summary.html",
+                            mime="text/html",
+                            key="adm_dl_cohort_html",
+                            use_container_width=True,
+                        )
 
         with tab_seed:
             with st.container(border=True):
@@ -1199,6 +1445,25 @@ else:
                         )
                         st.cache_data.clear()
 
+                if st.button("Seed 1,000-Student Cohort (5 Clusters / 20 Sections) + 15 Faculty", use_container_width=True):
+                    from dataset.generate_large_cohort import seed_large_cohort
+                    from src.db import log_audit_event
+                    with st.spinner("Seeding 1,000 students, 20 sections, and 15 faculty accounts..."):
+                        l_res = seed_large_cohort(db_path=db_path, include_teachers=True)
+                    log_audit_event(
+                        actor_username=str(auth_user.get("username") or "admin"),
+                        actor_role="Admin",
+                        action="Seed Large Cohort",
+                        target="1000 Students / 5 Clusters / 20 Sections",
+                        details=f"Teachers added: {l_res['teachers_seeded']}, Marks: {l_res['academic_records_added']}",
+                        db_path=db_path,
+                    )
+                    st.success(
+                        f"Seeded {l_res['students_seeded']} students across {l_res['clusters']} clusters / "
+                        f"{l_res['sections']} sections and {l_res['teachers_seeded']} new faculty accounts."
+                    )
+                    st.cache_data.clear()
+
         with tab_sys:
             with st.container(border=True):
                 h1, h2, h3 = st.columns(3)
@@ -1207,6 +1472,46 @@ else:
                 h3.metric("ML Models", f"{_loaded_cnt} / 3 Active")
                 st.write(f"• **Database Path:** `{db_path}`")
                 st.write(f"• **Database Size:** `{db_path.stat().st_size if db_path.exists() else 0} bytes`")
+
+            with st.expander("💾 SQLite Backup & Restore (Transaction-Safe)", expanded=False):
+                from src.backup import create_db_backup, list_db_backups, restore_db_backup
+                from src.db import log_audit_event
+
+                b_c1, b_c2 = st.columns([1, 2])
+                with b_c1:
+                    if st.button("Create Backup Now", type="primary", key="btn_create_backup_now", use_container_width=True):
+                        bak_res = create_db_backup(db_path=db_path, backup_dir="dataset/backups", keep_last=10)
+                        log_audit_event(
+                            actor_username=str(auth_user.get("username") or "admin"),
+                            actor_role="Admin",
+                            action="Create DB Backup",
+                            target=bak_res["filename"],
+                            details=f"Size: {bak_res['size_bytes']} bytes",
+                            db_path=db_path,
+                        )
+                        st.success(f"Backup created: `{bak_res['filename']}` ({bak_res['size_bytes']} bytes)")
+                        st.cache_data.clear()
+                backups_list = list_db_backups(backup_dir="dataset/backups")
+                with b_c2:
+                    if backups_list:
+                        bak_choices = {b["filename"]: b["path"] for b in backups_list}
+                        sel_bak = st.selectbox("Available Backups (Newest First)", list(bak_choices.keys()), key="sel_restore_bak")
+                        if st.button("Restore Selected Backup (Creates Safety Copy)", key="btn_restore_bak"):
+                            rest_res = restore_db_backup(bak_choices[sel_bak], target_db_path=db_path)
+                            log_audit_event(
+                                actor_username=str(auth_user.get("username") or "admin"),
+                                actor_role="Admin",
+                                action="Restore DB Backup",
+                                target=sel_bak,
+                                details=f"Safety copy: {rest_res.get('safety_backup')}",
+                                db_path=db_path,
+                            )
+                            st.success(f"Restored from `{sel_bak}` (safety copy saved).")
+                            st.cache_data.clear()
+                    else:
+                        st.info("No backups created yet. Click 'Create Backup Now' to create a snapshot.")
+                if backups_list:
+                    st.dataframe(pd.DataFrame(backups_list), use_container_width=True, hide_index=True)
 
             with st.expander("🔑 API Integration Status & Live Test", expanded=False):
                 from src.integrations.gemini_client import generate_assistant_reply, resolve_gemini_api_key
@@ -1242,8 +1547,7 @@ else:
             with st.container(border=True):
                 st.markdown("#### 📜 Admin & Faculty Audit Trail")
                 st.caption("Tracks attendance updates, Mid-Sem/End-Sem/CCA mark changes, and account/role governance events.")
-                from src.db import list_audit_logs
-                audit_rows = list_audit_logs(limit=100, db_path=db_path)
+                audit_rows = get_cached_audit_logs_list(str(db_path), limit=100)
                 if audit_rows:
                     st.dataframe(pd.DataFrame(audit_rows), use_container_width=True, hide_index=True)
                 else:
@@ -1256,7 +1560,7 @@ else:
         df_students = load_student_dataframe()
 
         with st.container(border=True):
-            render_top_kpi_row(df_students, predict_batch_fn=predict_batch)
+            render_top_kpi_row(df_students, predict_batch_fn=get_cached_batch_predictions)
 
         with st.container(border=True):
             h_col1, h_col2, h_col3 = st.columns(3)

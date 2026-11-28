@@ -14,6 +14,18 @@ from typing import Any, Callable, Dict, List, Optional
 logger = logging.getLogger(__name__)
 
 _DEFAULT_MODEL = "gemini-2.5-flash"
+_CLIENT_CACHE: Dict[str, Any] = {}
+
+
+def _get_cached_genai_client(api_key: str) -> Any:
+    """Reuse a single google.genai.Client instance per API key."""
+    cached = _CLIENT_CACHE.get(api_key)
+    if cached is not None:
+        return cached
+    from google import genai
+    client = genai.Client(api_key=api_key)
+    _CLIENT_CACHE[api_key] = client
+    return client
 
 
 def _load_dotenv_if_available() -> None:
@@ -99,13 +111,12 @@ def generate_assistant_reply(
         }
 
     try:
-        from google import genai
         from google.genai import types
 
         if client_factory is not None:
             client = client_factory(api_key)
         else:
-            client = genai.Client(api_key=api_key)
+            client = _get_cached_genai_client(api_key)
 
         model = model_name or os.getenv("GEMINI_MODEL", _DEFAULT_MODEL)
 

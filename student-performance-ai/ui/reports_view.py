@@ -140,7 +140,8 @@ def _render_individual_student_report_section(
                 "needs_attention": report["needs_attention"]
             }])
 
-        csv_data = df_export.to_csv(index=False).encode("utf-8")
+        from src.security.sanitization import sanitize_dataframe_for_csv
+        csv_data = sanitize_dataframe_for_csv(df_export).to_csv(index=False).encode("utf-8")
         dl_col1, dl_col2 = st.columns(2)
         with dl_col1:
             st.download_button(
@@ -230,7 +231,8 @@ def _render_class_report_section(departments: List[str], db_path: Optional[Path]
     else:
         df_export = pd.DataFrame([class_report])
 
-    csv_data = df_export.to_csv(index=False).encode("utf-8")
+    from src.security.sanitization import sanitize_dataframe_for_csv
+    csv_data = sanitize_dataframe_for_csv(df_export).to_csv(index=False).encode("utf-8")
     st.download_button(
         label=f"📥 Download {selected_dept} Sem-{selected_sem} Class Report CSV",
         data=csv_data,
@@ -280,7 +282,8 @@ def _render_semester_report_section(db_path: Optional[Path] = None) -> None:
     else:
         df_export = pd.DataFrame([sem_report])
 
-    csv_data = df_export.to_csv(index=False).encode("utf-8")
+    from src.security.sanitization import sanitize_dataframe_for_csv
+    csv_data = sanitize_dataframe_for_csv(df_export).to_csv(index=False).encode("utf-8")
     st.download_button(
         label=f"📥 Download Semester {selected_sem} Roll-Up CSV",
         data=csv_data,

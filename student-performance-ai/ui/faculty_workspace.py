@@ -54,22 +54,42 @@ def render_faculty_workspace_view(
     if "section" not in df_students.columns:
         df_students["section"] = "Sec-A"
     df_students["section"] = df_students["section"].fillna("Sec-A")
+    if "cluster_id" not in df_students.columns:
+        df_students["cluster_id"] = "Cluster-1"
+    df_students["cluster_id"] = df_students["cluster_id"].fillna("Cluster-1")
 
-    # Filters
+    # Filters (Cluster, Section, Subject, Search & Row Limit)
     with st.container(border=True):
-        f1, f2, f3 = st.columns(3)
+        f1, f2, f3, f4 = st.columns(4)
         with f1:
-            sec_options = ["All"] + sorted(df_students["section"].astype(str).unique().tolist())
-            sel_section = st.selectbox("Section", sec_options, key="fac_sec_filter")
+            cluster_options = ["All"] + sorted(df_students["cluster_id"].astype(str).unique().tolist())
+            sel_cluster = st.selectbox("Cluster", cluster_options, key="fac_cluster_filter")
         with f2:
+            df_cluster = df_students if sel_cluster == "All" else df_students[df_students["cluster_id"] == sel_cluster]
+            sec_options = ["All"] + sorted(df_cluster["section"].astype(str).unique().tolist())
+            sel_section = st.selectbox("Section", sec_options, key="fac_sec_filter")
+        with f3:
             subj_options = [f"{s['subject_code']} — {s['subject_name']}" for s in subjects]
             sel_subj_label = st.selectbox("Subject", subj_options, key="fac_subj_filter")
             sel_subj_code = sel_subj_label.split(" — ")[0].strip()
-        with f3:
-            df_filtered = df_students if sel_section == "All" else df_students[df_students["section"] == sel_section]
-            stu_options = [f"{r['student_id']} — {r['full_name']}" for _, r in df_filtered.iterrows()]
+        with f4:
+            rec_limit = st.selectbox("Record Limit", [25, 50, 100, 250], index=1, key="fac_rec_limit")
+
+        s_col1, s_col2 = st.columns([1.2, 2.0])
+        with s_col1:
+            search_txt = st.text_input("Search Student (ID or Name)", placeholder="e.g. STU1001 or Aarav", key="fac_stu_search")
+        with s_col2:
+            df_filtered = df_cluster if sel_section == "All" else df_cluster[df_cluster["section"] == sel_section]
+            if search_txt.strip():
+                q_low = search_txt.strip().lower()
+                mask = (
+                    df_filtered["student_id"].astype(str).str.lower().str.contains(q_low, na=False)
+                    | df_filtered["full_name"].astype(str).str.lower().str.contains(q_low, na=False)
+                )
+                df_filtered = df_filtered[mask]
+            stu_options = [f"{r['student_id']} — {r['full_name']}" for _, r in df_filtered.head(150).iterrows()]
             if not stu_options:
-                st.info("No students match the selected section.")
+                st.info("No students match the selected cluster/section/search filters.")
                 return
             sel_stu_label = st.selectbox("Student", stu_options, key="fac_stu_filter")
             sel_stu_id = sel_stu_label.split(" — ")[0].strip()
@@ -154,23 +174,27 @@ def render_faculty_workspace_view(
                     except ValidationError as err:
                         st.error(str(err))
 
-    # Immediate SQLite view of saved records
+    # Immediate SQLite view of saved records in clean full-width tabs
     saved = get_faculty_records(
         section=sel_section,
         subject_code=sel_subj_code,
+        cluster_id=sel_cluster,
+        search_query=search_txt,
+        limit=int(rec_limit),
         db_path=db_path,
     )
     with st.container(border=True):
-        st.markdown("#### 📋 Saved SQLite Records (Selected Section & Subject)")
-        r_col1, r_col2 = st.columns(2)
-        with r_col1:
-            st.markdown("**Recent Attendance**")
+        st.markdown("#### 📋 Saved SQLite Records (Filtered View)")
+        tab_saved_att, tab_saved_marks = st.tabs([
+            f"📅 Recent Attendance ({len(saved['attendance_records'])})",
+            f"📝 Mid-Sem / End-Sem / CCA Marks ({len(saved['marks_records'])})",
+        ])
+        with tab_saved_att:
             if saved["attendance_records"]:
                 st.dataframe(pd.DataFrame(saved["attendance_records"]), use_container_width=True, hide_index=True)
             else:
                 st.info("No attendance records yet for this filter.")
-        with r_col2:
-            st.markdown("**Mid-Sem / End-Sem / CCA Marks**")
+        with tab_saved_marks:
             if saved["marks_records"]:
                 st.dataframe(pd.DataFrame(saved["marks_records"]), use_container_width=True, hide_index=True)
             else:

@@ -1813,3 +1813,65 @@ def compare_progress_after_recommendations(
         "student_feedback": student_feedback,
         "teacher_notes": teacher_notes
     }
+
+
+def simulate_student_what_if(
+    student_data: Dict[str, Any],
+    target_attendance_pct: float,
+    target_assessment_pct: float,
+) -> Dict[str, Any]:
+    """
+    Estimate a student's standing and weekly study focus under hypothetical
+    target attendance and upcoming assessment scores.
+
+    Strictly an assistive decision-support estimate (never a final grade).
+    All inputs and outputs are clamped to [0.0, 100.0].
+    """
+    curr_att = max(0.0, min(100.0, float(student_data.get("attendance_pct", 75.0) or 0.0)))
+    curr_assign = max(0.0, min(100.0, float(student_data.get("assignment_avg", 65.0) or 0.0)))
+    curr_hist = max(0.0, min(100.0, float(student_data.get("historical_score", curr_assign) or 0.0)))
+    curr_score = max(0.0, min(100.0, float(student_data.get("final_exam_score", (curr_assign + curr_hist) / 2.0) or 0.0)))
+
+    tgt_att = max(0.0, min(100.0, float(target_attendance_pct)))
+    tgt_assess = max(0.0, min(100.0, float(target_assessment_pct)))
+
+    # Weighted blend: 50% upcoming assessment target, 30% baseline mastery, 20% attendance engagement
+    baseline_mastery = (curr_assign * 0.5) + (curr_hist * 0.5)
+    est_score = max(0.0, min(100.0, round((tgt_assess * 0.50) + (baseline_mastery * 0.30) + (tgt_att * 0.20), 1)))
+    score_delta = round(est_score - curr_score, 1)
+    att_delta = round(tgt_att - curr_att, 1)
+
+    if est_score < 55.0 or tgt_att < 70.0:
+        est_risk = "High Risk"
+        weekly_hours = 14.0
+        focus_msg = (
+            "Decision-Support Estimate: Prioritize attending 100% of upcoming classes and dedicate "
+            "~14 hrs/week (foundational concept drills + faculty office hours) to lift standing."
+        )
+    elif est_score < 75.0 or tgt_att < 80.0:
+        est_risk = "Medium Risk"
+        weekly_hours = 10.0
+        focus_msg = (
+            "Decision-Support Estimate: Maintain >=80% attendance and allocate ~10 hrs/week to "
+            "guided practice sets and weekly active-recall quizzes."
+        )
+    else:
+        est_risk = "Low Risk"
+        weekly_hours = 7.0
+        focus_msg = (
+            "Decision-Support Estimate: Strong projected standing. Sustain ~7 hrs/week on "
+            "exam-level synthesis problems and timed mock papers."
+        )
+
+    return {
+        "student_id": str(student_data.get("student_id") or "Unknown"),
+        "target_attendance_pct": round(tgt_att, 1),
+        "target_assessment_pct": round(tgt_assess, 1),
+        "estimated_score_pct": est_score,
+        "estimated_risk_tier": est_risk,
+        "score_delta": score_delta,
+        "attendance_delta": att_delta,
+        "recommended_weekly_hours": weekly_hours,
+        "updated_study_focus": focus_msg,
+        "is_decision_support_estimate": True,
+    }

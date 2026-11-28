@@ -8,6 +8,7 @@ Includes explicit decision-support guidance clarifying that predictions serve as
 assistive diagnostic signals rather than punitive or definitive determinations.
 """
 
+import html
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 import pandas as pd
@@ -42,18 +43,34 @@ DECISION_SUPPORT_NOTICE = """
 """
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def _cached_analytics_cohort_df(db_path_str: str) -> pd.DataFrame:
+    """Cached loader for analytics cohort DataFrame."""
+    students = get_all_students(db_path=Path(db_path_str))
+    if students:
+        return pd.DataFrame(students)
+    csv_file = Path(__file__).resolve().parent.parent / "dataset" / "students.csv"
+    if csv_file.exists():
+        return pd.read_csv(csv_file)
+    return pd.DataFrame()
+
+
+@st.cache_resource
+def _get_cached_all_models() -> Dict[str, Any]:
+    """Load ML model artifacts once per process."""
+    return load_all_models()
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _cached_predict_batch(df_cohort: pd.DataFrame) -> pd.DataFrame:
+    """Cached cohort-wide ML batch inference."""
+    return predict_batch(df_cohort)
+
+
 def _load_analytics_cohort_data(db_path: Optional[Path] = None) -> pd.DataFrame:
     """Load cohort DataFrame from SQLite database with fallback to dataset/students.csv."""
     resolved_db = Path(db_path) if db_path else get_db_path()
-    students = get_all_students(db_path=resolved_db)
-    if students:
-        df = pd.DataFrame(students)
-    else:
-        csv_file = Path(__file__).resolve().parent.parent / "dataset" / "students.csv"
-        if csv_file.exists():
-            df = pd.read_csv(csv_file)
-        else:
-            df = pd.DataFrame()
+    df = _cached_analytics_cohort_df(str(resolved_db)).copy()
 
     # Synchronize column naming conventions if needed
     if not df.empty:
@@ -299,10 +316,11 @@ def render_analytics_and_predictions_view(
 
             with res_c2:
                 risk_tier = pred_result['risk_tier']
+                safe_risk = html.escape(str(risk_tier), quote=True)
                 color_hex = RISK_COLOR_MAP.get(risk_tier, "#3B82F6")
                 st.markdown(
                     f"<div style='background-color: {color_hex}20; border-left: 4px solid {color_hex}; padding: 10px; border-radius: 6px;'>"
-                    f"<strong style='color: {color_hex}; font-size: 1.1rem;'>Academic Risk: {risk_tier}</strong>"
+                    f"<strong style='color: {color_hex}; font-size: 1.1rem;'>Academic Risk: {safe_risk}</strong>"
                     f"</div>",
                     unsafe_allow_html=True
                 )
@@ -369,7 +387,7 @@ def render_analytics_and_predictions_view(
 
             if st.button("🚀 Run Full Cohort Batch AI Inference", type="primary"):
                 with st.spinner("Executing marks regression, risk classifier, and K-Means clustering across all students..."):
-                    df_batch_res = predict_batch(df_cohort)
+                    df_batch_res = _cached_predict_batch(df_cohort)
                     st.session_state["cohort_predictions"] = df_batch_res
                     st.success(f"Successfully generated AI predictions for {len(df_batch_res)} students!")
 
@@ -419,8 +437,9 @@ def render_analytics_and_predictions_view(
 
             st.dataframe(filtered_batch[primary_cols], use_container_width=True)
 
-            # Download batch predictions CSV
-            csv_export = filtered_batch.to_csv(index=False).encode("utf-8")
+            # Download batch predictions CSV (formula-injection neutralized)
+            from src.security.sanitization import sanitize_dataframe_for_csv
+            csv_export = sanitize_dataframe_for_csv(filtered_batch).to_csv(index=False).encode("utf-8")
             st.download_button(
                 label="📥 Download AI Predictions CSV",
                 data=csv_export,
@@ -438,7 +457,7 @@ def render_analytics_and_predictions_view(
                 "and Confusion Matrix analysis."
             )
 
-            all_artifacts = load_all_models()
+            all_artifacts = _get_cached_all_models()
             r_art = all_artifacts.get("risk_model")
             m_art = all_artifacts.get("marks_model")
 

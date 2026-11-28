@@ -8,6 +8,7 @@ Provides interactive interfaces for:
 4. Safe Record Deletion with explicit confirmation prompts.
 """
 
+import html
 from typing import Optional, List, Dict, Any
 import streamlit as st
 import pandas as pd
@@ -220,12 +221,17 @@ def render_student_management_tab() -> None:
 
             del_stu = get_student_by_id(selected_del_id, db_path=db_path)
             if del_stu:
+                safe_name = html.escape(str(del_stu.get("full_name", "")), quote=True)
+                safe_sid = html.escape(str(del_stu.get("student_id", "")), quote=True)
+                safe_dept = html.escape(str(del_stu.get("department", "")), quote=True)
+                safe_sem = html.escape(str(del_stu.get("semester", "")), quote=True)
+                safe_status = html.escape(str(del_stu.get("status", "")), quote=True)
                 st.markdown(
                     f"""
                     <div style="background-color: #f8d7da; padding: 12px; border-radius: 8px; border: 1px solid #f5c6cb;">
-                        <strong>Target Student:</strong> {del_stu['full_name']} (<code>{del_stu['student_id']}</code>)<br>
-                        <strong>Department:</strong> {del_stu['department']} | <strong>Semester:</strong> {del_stu['semester']}<br>
-                        <strong>Status:</strong> {del_stu['status']}
+                        <strong>Target Student:</strong> {safe_name} (<code>{safe_sid}</code>)<br>
+                        <strong>Department:</strong> {safe_dept} | <strong>Semester:</strong> {safe_sem}<br>
+                        <strong>Status:</strong> {safe_status}
                     </div>
                     """,
                     unsafe_allow_html=True
