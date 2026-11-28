@@ -1,0 +1,22 @@
+student_id,name,email,department,semester,section,subject,weak_topic,attendance_pct,study_hours_per_week,assignment_avg,quiz_avg,historical_score,final_exam_score,followup_score,risk_label,cluster_id,cluster_label
+STU201,Aarav Sharma,aarav.sharma@edutrack.local,CSE,4,Sec-A,Mathematics,Linear Algebra,82.0,9.5,76.0,78.0,75.0,77.0,82.0,Low,Cluster-1,Steady Core Learners
+STU202,Diya Patel,diya.patel@edutrack.local,CSE,4,Sec-A,Data Structures,Trees & Graphs,84.0,10.0,80.0,82.0,79.0,81.0,85.0,Low,Cluster-1,Steady Core Learners
+STU203,Kabir Verma,kabir.verma@edutrack.local,CSE,4,Sec-A,Database Systems,SQL Normalization,79.0,8.5,72.0,74.0,70.0,73.0,78.0,Medium,Cluster-1,Steady Core Learners
+STU204,Ananya Iyer,ananya.iyer@edutrack.local,CSE,4,Sec-A,Operating Systems,Deadlocks & Scheduling,85.0,10.5,81.0,80.0,78.0,80.0,84.0,Low,Cluster-1,Steady Core Learners
+STU205,Rohan Kulkarni,rohan.kulkarni@edutrack.local,CSE,4,Sec-A,Computer Networks,TCP Congestion Control,78.0,8.0,70.0,73.0,69.0,71.0,76.0,Medium,Cluster-1,Steady Core Learners
+STU206,Meera Nair,meera.nair@edutrack.local,CSE,4,Sec-B,Mathematics,Probability & Bayes,81.0,9.0,75.0,77.0,74.0,76.0,80.0,Low,Cluster-1,Steady Core Learners
+STU207,Vikram Singh,vikram.singh@edutrack.local,CSE,4,Sec-B,Data Structures,Dynamic Programming,80.0,9.0,73.0,75.0,72.0,74.0,79.0,Medium,Cluster-1,Steady Core Learners
+STU208,Sneha Reddy,sneha.reddy@edutrack.local,CSE,4,Sec-B,Database Systems,Indexing & Transactions,86.0,11.0,83.0,84.0,81.0,83.0,87.0,Low,Cluster-1,Steady Core Learners
+STU209,Arjun Das,arjun.das@edutrack.local,CSE,4,Sec-B,Operating Systems,Virtual Memory & Paging,79.0,8.5,71.0,74.0,70.0,72.0,77.0,Medium,Cluster-1,Steady Core Learners
+STU210,Pooja Menon,pooja.menon@edutrack.local,CSE,4,Sec-B,Computer Networks,Subnetting & Routing,83.0,9.5,78.0,79.0,77.0,78.0,82.0,Low,Cluster-1,Steady Core Learners
+STU211,Siddharth Jain,siddharth.jain@edutrack.local,CSE,4,Sec-C,Mathematics,Matrices & Eigenvalues,82.0,9.5,77.0,78.0,75.0,77.0,81.0,Low,Cluster-1,Steady Core Learners
+STU212,Neha Gupta,neha.gupta@edutrack.local,CSE,4,Sec-C,Data Structures,Recursion & Backtracking,84.0,10.0,79.0,81.0,78.0,80.0,84.0,Low,Cluster-1,Steady Core Learners
+STU213,Aditya Rao,aditya.rao@edutrack.local,CSE,4,Sec-C,Database Systems,Joins & Query Tuning,78.0,8.0,71.0,72.0,68.0,70.0,75.0,Medium,Cluster-1,Steady Core Learners
+STU214,Kavya Mishra,kavya.mishra@edutrack.local,CSE,4,Sec-C,Operating Systems,Synchronization & Semaphores,85.0,10.5,82.0,83.0,80.0,82.0,86.0,Low,Cluster-1,Steady Core Learners
+STU215,Devansh Tiwari,devansh.tiwari@edutrack.local,CSE,4,Sec-C,Computer Networks,"DNS, HTTP & Sockets",80.0,9.0,74.0,76.0,73.0,75.0,79.0,Medium,Cluster-1,Steady Core Learners
+STU216,Ishaan Verma,ishaan.verma@edutrack.local,CSE,4,Sec-A,Data Structures,Dynamic Programming,62.0,5.0,48.0,46.0,47.0,48.0,54.0,High,Cluster-1,Steady Core Learners
+STU217,Tanya Malhotra,tanya.malhotra@edutrack.local,CSE,4,Sec-A,Database Systems,Transactions & ACID,91.0,11.5,90.0,88.0,89.0,90.0,92.0,Low,Cluster-1,Steady Core Learners
+STU218,Harshit Joshi,harshit.joshi@edutrack.local,CSE,4,Sec-B,Operating Systems,Deadlocks & Banker's Algorithm,66.5,5.5,54.0,51.0,52.0,54.0,60.0,High,Cluster-1,Steady Core Learners
+STU219,Nidhi Deshmukh,nidhi.deshmukh@edutrack.local,CSE,4,Sec-B,Computer Networks,Subnetting & CIDR,74.0,7.5,67.0,64.0,65.0,67.0,72.0,Medium,Cluster-1,Steady Core Learners
+STU220,Pranav Kulkarni,pranav.kulkarni@edutrack.local,CSE,4,Sec-C,Mathematics,Eigenvalues & Eigenvectors,68.0,6.0,52.0,49.0,50.0,52.0,58.0,High,Cluster-1,Steady Core Learners
+STU221,Shreya Sengupta,shreya.sengupta@edutrack.local,CSE,4,Sec-C,Data Structures,Graph Traversal (BFS/DFS),89.5,11.0,86.0,84.0,85.0,86.0,89.0,Low,Cluster-1,Steady Core Learners

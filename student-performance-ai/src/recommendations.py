@@ -799,6 +799,9 @@ def recommend_learning_resources(
                 f"for '{topic_name}' to maintain peak retention."
             )
 
+        # Optionally enrich with live YouTube Data API v3 lessons when configured
+        youtube_lessons = fetch_topic_youtube_lessons(subject_name, topic_name, max_results=3)
+
         results.append({
             "subject": subject_name,
             "topic": topic_name,
@@ -807,6 +810,7 @@ def recommend_learning_resources(
             "practice_question_sets": practice_tiers,
             "practice_problems": raw_problems,
             "video_lessons": video_lessons,
+            "youtube_lessons": youtube_lessons,
             "video_url": primary_video_url,
             "video_title": primary_video_title,
             "reading_ref": reading_ref,
@@ -814,6 +818,23 @@ def recommend_learning_resources(
         })
 
     return results
+
+
+def fetch_topic_youtube_lessons(subject: str, topic: str, max_results: int = 3) -> List[Dict[str, str]]:
+    """
+    Fetch YouTube Data API v3 educational video lessons for a subject/topic when
+    `YOUTUBE_API_KEY` is configured; returns an empty list in offline mode so
+    curated offline resources remain unaffected.
+    """
+    try:
+        from src.integrations.youtube_client import resolve_youtube_api_key, search_youtube_lessons
+
+        if not resolve_youtube_api_key():
+            return []
+        res = search_youtube_lessons(query=topic, subject=subject, max_results=max_results)
+        return list(res.get("items", [])) if res.get("ok") else []
+    except Exception:
+        return []
 
 
 def get_curated_resources(subject: str, topic: str) -> Dict[str, Any]:

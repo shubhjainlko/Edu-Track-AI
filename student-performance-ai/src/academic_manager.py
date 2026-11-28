@@ -46,7 +46,10 @@ class SubjectNotFoundError(AcademicManagerError, KeyError):
     pass
 
 
-ALLOWED_ASSESSMENT_TYPES = {"Quiz", "Assignment", "Midterm", "Final", "Project", "Lab"}
+ALLOWED_ASSESSMENT_TYPES = {
+    "Quiz", "Assignment", "Midterm", "Final", "Project", "Lab",
+    "Mid-Sem", "End-Sem", "CCA",
+}
 ALLOWED_ATTENDANCE_STATUSES = {"Present", "Absent", "Late"}
 
 
@@ -278,6 +281,7 @@ def record_attendance(
     subject_code: str,
     status: str,
     session_date: Optional[str] = None,
+    section: Optional[str] = None,
     db_path: Optional[Union[str, Path]] = None
 ) -> int:
     """
@@ -314,17 +318,18 @@ def record_attendance(
 
     init_db(db_path)
     date_clean = str(session_date).strip() if session_date else None
+    section_clean = str(section).strip() if section and str(section).strip() else None
 
     sql = """
-    INSERT INTO attendance_records (student_id, subject_code, session_date, status)
-    VALUES (?, ?, COALESCE(?, CURRENT_DATE), ?);
+    INSERT INTO attendance_records (student_id, subject_code, section, session_date, status)
+    VALUES (?, ?, ?, COALESCE(?, CURRENT_DATE), ?);
     """
 
     with get_connection(db_path) as conn:
         _verify_student_exists(conn, sid_clean)
         _verify_subject_exists(conn, code_clean)
         cursor = conn.cursor()
-        cursor.execute(sql, (sid_clean, code_clean, date_clean, status_clean))
+        cursor.execute(sql, (sid_clean, code_clean, section_clean, date_clean, status_clean))
         return cursor.lastrowid
 
 
@@ -858,6 +863,156 @@ def seed_academic_data_from_csv(
         "academic_records_seeded": academic_added,
         "attendance_records_seeded": attendance_added
     }
+
+
+def upsert_faculty_exam_marks(
+    student_id: str,
+    subject_code: str,
+    assessment_type: str,
+    marks_obtained: float,
+    max_marks: float = 100.0,
+    topic: Optional[str] = None,
+    recorded_date: Optional[str] = None,
+    db_path: Optional[Union[str, Path]] = None,
+) -> int:
+    """
+    Insert or update a student's Mid-Sem, End-Sem, or CCA (or other valid assessment_type)
+    score for a specific subject, enforcing 0 <= marks_obtained <= max_marks.
+    """
+    sid = str(student_id or "").strip()
+    code = str(subject_code or "").strip().upper()
+    atype = str(assessment_type or "").strip()
+
+    if not sid:
+        raise ValidationError("Field 'student_id' cannot be blank.")
+    if not code:
+        raise ValidationError("Field 'subject_code' cannot be blank.")
+    if atype not in ALLOWED_ASSESSMENT_TYPES:
+        raise ValidationError(
+            f"Invalid assessment_type '{atype}'. Allowed: {sorted(ALLOWED_ASSESSMENT_TYPES)}"
+        )
+    max_m = float(max_marks)
+    obtained = float(marks_obtained)
+    if max_m <= 0:
+        raise ValidationError(f"Field 'max_marks' must be > 0. Got: {max_marks}")
+    if not (0.0 <= obtained <= max_m):
+        raise ValidationError(
+            f"Score out of range: marks_obtained ({obtained}) must be between 0.0 and max_marks ({max_m})."
+        )
+
+    init_db(db_path)
+    topic_clean = str(topic).strip() if topic and str(topic).strip() else atype
+    date_clean = str(recorded_date).strip() if recorded_date else None
+
+    with get_connection(db_path) as conn:
+        _verify_student_exists(conn, sid)
+        _verify_subject_exists(conn, code)
+        existing = conn.execute(
+            """
+            SELECT id FROM academic_records
+            WHERE student_id = ? AND subject_code = ? AND assessment_type = ?
+            ORDER BY id DESC LIMIT 1;
+            """,
+            (sid, code, atype),
+        ).fetchone()
+
+        if existing:
+            conn.execute(
+                """
+                UPDATE academic_records
+                SET marks_obtained = ?, max_marks = ?, topic = ?,
+                    recorded_date = COALESCE(?, recorded_date)
+                WHERE id = ?;
+                """,
+                (obtained, max_m, topic_clean, date_clean, existing["id"]),
+            )
+            return int(existing["id"])
+
+        cursor = conn.execute(
+            """
+            INSERT INTO academic_records (
+                student_id, subject_code, topic, assessment_type, marks_obtained, max_marks, recorded_date
+            ) VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_DATE));
+            """,
+            (sid, code, topic_clean, atype, obtained, max_m, date_clean),
+        )
+        return int(cursor.lastrowid)
+
+
+def get_faculty_records(
+    section: Optional[str] = None,
+    subject_code: Optional[str] = None,
+    student_id: Optional[str] = None,
+    db_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, List[Dict[str, Any]]]:
+    """
+    Retrieve saved attendance and exam mark records (Mid-Sem, End-Sem, CCA, etc.)
+    with student names/sections and composite average percentages.
+    """
+    init_db(db_path)
+    conditions_stu: List[str] = []
+    params_stu: List[Any] = []
+
+    if section and str(section).strip() and str(section).strip() != "All":
+        conditions_stu.append("COALESCE(s.section, 'Sec-A') = ?")
+        params_stu.append(str(section).strip())
+    if student_id and str(student_id).strip():
+        conditions_stu.append("s.student_id = ?")
+        params_stu.append(str(student_id).strip())
+
+    stu_where = f"WHERE {' AND '.join(conditions_stu)}" if conditions_stu else ""
+
+    att_conds = list(conditions_stu)
+    att_params = list(params_stu)
+    if subject_code and str(subject_code).strip() and str(subject_code).strip() != "All":
+        att_conds.append("a.subject_code = ?")
+        att_params.append(str(subject_code).strip().upper())
+    att_where = f"WHERE {' AND '.join(att_conds)}" if att_conds else ""
+
+    mark_conds = list(conditions_stu)
+    mark_params = list(params_stu)
+    if subject_code and str(subject_code).strip() and str(subject_code).strip() != "All":
+        mark_conds.append("ar.subject_code = ?")
+        mark_params.append(str(subject_code).strip().upper())
+    mark_where = f"WHERE {' AND '.join(mark_conds)}" if mark_conds else ""
+
+    with get_connection(db_path) as conn:
+        att_rows = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT a.id, a.student_id, s.full_name, COALESCE(a.section, s.section, 'Sec-A') AS section,
+                       a.subject_code, a.session_date, a.status
+                FROM attendance_records a
+                JOIN students s ON a.student_id = s.student_id
+                {att_where}
+                ORDER BY a.session_date DESC, a.id DESC
+                LIMIT 100;
+                """,
+                att_params,
+            ).fetchall()
+        ]
+
+        mark_rows = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT ar.id, ar.student_id, s.full_name, COALESCE(s.section, 'Sec-A') AS section,
+                       ar.subject_code, ar.assessment_type, ar.marks_obtained, ar.max_marks, ar.recorded_date
+                FROM academic_records ar
+                JOIN students s ON ar.student_id = s.student_id
+                {mark_where}
+                ORDER BY ar.recorded_date DESC, ar.id DESC
+                LIMIT 100;
+                """,
+                mark_params,
+            ).fetchall()
+        ]
+
+    for m in mark_rows:
+        m["percentage"] = compute_score_percentage(m["marks_obtained"], m["max_marks"])
+
+    return {"attendance_records": att_rows, "marks_records": mark_rows}
 
 
 if __name__ == "__main__":

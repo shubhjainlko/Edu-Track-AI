@@ -331,12 +331,16 @@ Edu Track AI is optimized for zero-configuration, one-click deployment on **Stre
    - **Main file path**: `student-performance-ai/app.py` (or `app.py` if deploying directly from the inner package)
 
 ### 2. Secrets & Environment Variables (Optional)
-In the Streamlit Cloud dashboard, navigate to **Settings > Secrets** to optionally override default onboarding passwords:
+In the Streamlit Cloud dashboard, navigate to **Settings > Secrets** (or create a local `.env` / `.streamlit/secrets.toml` file—both are excluded in `.gitignore`) to configure Gemini AI and optional onboarding overrides:
 ```toml
+GEMINI_API_KEY = "your_gemini_api_key_here"
+GEMINI_MODEL = "gemini-2.5-flash"
+YOUTUBE_API_KEY = "your_youtube_api_key_here"
 EDUTRACK_ADMIN_PASSWORD = "YourCustomAdminSecret2026!"
 EDUTRACK_TEACHER_PASSWORD = "YourCustomTeacherSecret2026!"
 EDUTRACK_STUDENT_PASSWORD = "YourCustomStudentSecret2026!"
 ```
+> **Role-Scoped Gemini Chatbot & YouTube Lesson Search:** `src/integrations/gemini_client.py` loads `GEMINI_API_KEY` (with fallback to `GOOGLE_API_KEY`), and `src/integrations/youtube_client.py` loads `YOUTUBE_API_KEY` for YouTube Data API v3 educational lesson search (`videoEmbeddable=true`, cached with 1-hour TTL). If either key is missing, the four isolated chatbots (`chat_login`, `chat_student_<user_id>`, `chat_faculty_<user_id>`, `chat_admin_<user_id>`) and study resource views gracefully use safe offline fallbacks.
 
 ### 3. Automated First-Run Bootstrapping
 When deployed on a fresh, stateless container where SQLite databases and `.joblib` model binaries are excluded by `.gitignore`:

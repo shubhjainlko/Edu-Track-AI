@@ -83,6 +83,7 @@ def init_db(db_path: Union[str, Path] = DEFAULT_DB_PATH) -> None:
                 department TEXT NOT NULL,
                 semester INTEGER NOT NULL CHECK (semester BETWEEN 1 AND 12),
                 enrollment_year INTEGER,
+                section TEXT DEFAULT 'Sec-A',
                 status TEXT NOT NULL DEFAULT 'Active',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -140,6 +141,7 @@ def init_db(db_path: Union[str, Path] = DEFAULT_DB_PATH) -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 student_id TEXT NOT NULL,
                 subject_code TEXT NOT NULL,
+                section TEXT,
                 session_date TEXT NOT NULL DEFAULT CURRENT_DATE,
                 status TEXT NOT NULL CHECK (status IN ('Present', 'Absent', 'Late')),
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -212,6 +214,77 @@ def init_db(db_path: Union[str, Path] = DEFAULT_DB_PATH) -> None:
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_study_checkins_student ON study_checkins(student_id);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_study_checkins_date ON study_checkins(checkin_date);")
+
+        # 8. Audit logs table - tracks key Admin & Faculty actions
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS audit_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                actor_username TEXT NOT NULL,
+                actor_role TEXT NOT NULL,
+                action TEXT NOT NULL,
+                target TEXT,
+                details TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);")
+
+        # Safe idempotent column migrations for existing SQLite databases
+        stu_cols = {r["name"] for r in conn.execute("PRAGMA table_info(students);").fetchall()}
+        if "section" not in stu_cols:
+            conn.execute("ALTER TABLE students ADD COLUMN section TEXT DEFAULT 'Sec-A';")
+        att_cols = {r["name"] for r in conn.execute("PRAGMA table_info(attendance_records);").fetchall()}
+        if "section" not in att_cols:
+            conn.execute("ALTER TABLE attendance_records ADD COLUMN section TEXT;")
+
+
+def log_audit_event(
+    actor_username: str,
+    actor_role: str,
+    action: str,
+    target: Optional[str] = None,
+    details: Optional[str] = None,
+    db_path: Optional[Union[str, Path]] = None,
+) -> int:
+    """Record an Admin or Faculty action in the SQLite `audit_logs` table."""
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO audit_logs (actor_username, actor_role, action, target, details)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                str(actor_username or "system").strip(),
+                str(actor_role or "System").strip(),
+                str(action or "action").strip(),
+                str(target).strip() if target else None,
+                str(details).strip() if details else None,
+            ),
+        )
+        return int(cur.lastrowid)
+
+
+def list_audit_logs(
+    limit: int = 100,
+    db_path: Optional[Union[str, Path]] = None,
+) -> List[Dict[str, Any]]:
+    """Return recent audit log entries ordered newest-first."""
+    init_db(db_path)
+    safe_limit = max(1, min(int(limit or 100), 500))
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, actor_username, actor_role, action, target, details, created_at
+            FROM audit_logs
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        ).fetchall()
+    return [dict(r) for r in rows]
 
 
 def upsert_student(

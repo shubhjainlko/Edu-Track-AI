@@ -183,20 +183,45 @@ def render_hero_banner(
     title: str,
     subtitle: str,
     role: str,
+    user_name: Optional[str] = None,
     student_count: int = 0,
     models_loaded: int = 0,
     models_total: int = 3,
+    dataset_ready: Optional[bool] = None,
+    db_ready: bool = True,
+    show_technical_pills: bool = True,
+    context_label: Optional[str] = None,
 ) -> None:
     """Render an executive gradient hero banner with escaped dynamic metadata."""
     safe_title = html.escape(str(title), quote=True)
     safe_subtitle = html.escape(str(subtitle), quote=True)
     safe_role = html.escape(str(role), quote=True)
+    role_badge = (
+        f"{html.escape(str(user_name), quote=True)} ({safe_role})"
+        if user_name
+        else f"Role: {safe_role}"
+    )
 
-    data_cls = "status-pill-emerald" if student_count > 0 else "status-pill-amber"
-    data_lbl = f"Dataset: {int(student_count)} Records" if student_count > 0 else "Dataset: Empty"
+    pills_html = f'<span class="status-pill status-pill-indigo">{role_badge}</span>'
+    if context_label:
+        pills_html += f'<span class="status-pill status-pill-emerald">{html.escape(str(context_label), quote=True)}</span>'
 
-    mdl_cls = "status-pill-emerald" if models_loaded >= models_total else "status-pill-amber"
-    mdl_lbl = f"ML Models: {int(models_loaded)}/{int(models_total)} Active"
+    if show_technical_pills:
+        ds_ok = dataset_ready if dataset_ready is not None else (student_count > 0)
+        data_cls = "status-pill-emerald" if ds_ok else "status-pill-amber"
+        data_lbl = f"dataset/: {int(student_count)} rows" if student_count > 0 else ("dataset/: Ready" if ds_ok else "dataset/: Empty")
+
+        db_cls = "status-pill-emerald" if db_ready else "status-pill-amber"
+        db_lbl = "edutrack.db: Online" if db_ready else "edutrack.db: Pending"
+
+        mdl_cls = "status-pill-emerald" if models_loaded >= models_total else "status-pill-amber"
+        mdl_lbl = f"models/: {int(models_loaded)}/{int(models_total)} Active"
+
+        pills_html += (
+            f'<span class="status-pill {data_cls}">{html.escape(data_lbl, quote=True)}</span>'
+            f'<span class="status-pill {mdl_cls}">{html.escape(mdl_lbl, quote=True)}</span>'
+            f'<span class="status-pill {db_cls}">{html.escape(db_lbl, quote=True)}</span>'
+        )
 
     st.markdown(
         f"""
@@ -206,9 +231,7 @@ def render_hero_banner(
                 <p class="edu-hero-subtitle">{safe_subtitle}</p>
             </div>
             <div class="edu-hero-pills">
-                <span class="status-pill status-pill-indigo">Role: {safe_role}</span>
-                <span class="status-pill {data_cls}">{html.escape(data_lbl, quote=True)}</span>
-                <span class="status-pill {mdl_cls}">{html.escape(mdl_lbl, quote=True)}</span>
+                {pills_html}
             </div>
         </div>
         """,

@@ -283,3 +283,42 @@ def test_locustfile_syntax_and_structure():
     assert "EduTrackUser" in class_names
     assert "load_dashboard_home" in source
     assert "query_analytics_and_predictions" in source
+
+
+def test_generate_cluster_cohort_and_argon2id_seeding(tmp_path):
+    """Verify Cluster-1 15-student cohort structure and Argon2id local test account seeding."""
+    from dataset.generate_cluster_cohort import (
+        build_cluster_cohort_df,
+        seed_cluster_cohort_and_users,
+    )
+    from src.auth import authenticate_user, DEFAULT_ADMIN_PASSWORD, DEFAULT_TEACHER_PASSWORD, DEFAULT_STUDENT_PASSWORD
+    from src.db import get_connection
+
+    df = build_cluster_cohort_df()
+    assert len(df) == 15
+    assert df["section"].value_counts().to_dict() == {"Sec-A": 5, "Sec-B": 5, "Sec-C": 5}
+    assert set(df["cluster_id"]) == {"Cluster-1"}
+    assert set(df["cluster_label"]) == {"Steady Core Learners"}
+    assert set(df["subject"]) == {
+        "Mathematics",
+        "Data Structures",
+        "Database Systems",
+        "Operating Systems",
+        "Computer Networks",
+    }
+
+    db_file = tmp_path / "cluster_seed.db"
+    res = seed_cluster_cohort_and_users(db_path=db_file, include_demo_users=True)
+    assert res["students_seeded"] == 15
+    assert res["subjects_seeded"] == 5
+    assert set(res["users_seeded"]) == {"admin_local", "teacher_local", "student_stu201"}
+
+    # Verify stored hashes use argon2id and authenticate cleanly
+    with get_connection(db_file) as conn:
+        rows = conn.execute("SELECT username, password_hash FROM users").fetchall()
+        assert all(r["password_hash"].startswith("$argon2id$") for r in rows)
+
+    assert authenticate_user("admin_local", DEFAULT_ADMIN_PASSWORD, db_path=db_file)["role"] == "Admin"
+    assert authenticate_user("teacher_local", DEFAULT_TEACHER_PASSWORD, db_path=db_file)["role"] == "Teacher"
+    stu = authenticate_user("student_stu201", DEFAULT_STUDENT_PASSWORD, db_path=db_file)
+    assert stu["role"] == "Student" and stu["student_id"] == "STU201"

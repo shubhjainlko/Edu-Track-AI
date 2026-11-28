@@ -255,3 +255,33 @@ def test_semester_report_generation(temp_db: Path):
     assert sem_rep["semester"] == 3
     assert sem_rep["total_departments"] >= 2
     assert sem_rep["total_enrolled_students"] >= 2
+
+
+def test_faculty_exam_marks_and_section_attendance(temp_db: Path):
+    """Verify Mid-Sem, End-Sem, CCA upsert validation, section attendance, and SQLite retrieval."""
+    from src.academic_manager import upsert_faculty_exam_marks, get_faculty_records
+
+    add_subject("CS401", "Data Structures", "CSE", 4, db_path=temp_db)
+
+    # Record attendance with section
+    record_attendance("STU1001", "CS401", "Present", session_date="2026-11-20", section="Sec-A", db_path=temp_db)
+    record_attendance("STU1001", "CS401", "Absent", session_date="2026-11-21", section="Sec-A", db_path=temp_db)
+
+    # Upsert Mid-Sem, End-Sem, and CCA marks
+    upsert_faculty_exam_marks("STU1001", "CS401", "Mid-Sem", 40.0, 50.0, db_path=temp_db)
+    upsert_faculty_exam_marks("STU1001", "CS401", "End-Sem", 75.0, 100.0, db_path=temp_db)
+    upsert_faculty_exam_marks("STU1001", "CS401", "CCA", 24.0, 25.0, db_path=temp_db)
+
+    # Update Mid-Sem score in place
+    upsert_faculty_exam_marks("STU1001", "CS401", "Mid-Sem", 45.0, 50.0, db_path=temp_db)
+
+    # Out-of-range validation
+    with pytest.raises(ValidationError):
+        upsert_faculty_exam_marks("STU1001", "CS401", "CCA", 30.0, 25.0, db_path=temp_db)
+
+    records = get_faculty_records(section="Sec-A", subject_code="CS401", student_id="STU1001", db_path=temp_db)
+    assert len(records["attendance_records"]) == 2
+    assert len(records["marks_records"]) == 3
+    mid_sem = [m for m in records["marks_records"] if m["assessment_type"] == "Mid-Sem"][0]
+    assert mid_sem["marks_obtained"] == 45.0
+    assert mid_sem["percentage"] == 90.0

@@ -8,6 +8,7 @@ to prevent unauthorized cross-student data leakage.
 """
 
 import os
+import sys
 import hmac
 import hashlib
 import secrets
@@ -15,10 +16,27 @@ import logging
 from pathlib import Path
 from typing import Optional, Union, Dict, Any, List, Tuple
 
+_pkg_root = Path(__file__).resolve().parent.parent
+if str(_pkg_root) not in sys.path:
+    sys.path.insert(0, str(_pkg_root))
+
 try:
     from src.db import get_connection, get_db_path, init_db
 except ImportError:
     from db import get_connection, get_db_path, init_db
+
+try:
+    from src.security.auth import (
+        hash_password_argon2,
+        verify_password_argon2,
+        needs_rehash_argon2,
+    )
+except ImportError:
+    from security.auth import (
+        hash_password_argon2,
+        verify_password_argon2,
+        needs_rehash_argon2,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -145,18 +163,16 @@ def hash_password(password: str, salt: Optional[str] = None) -> Tuple[str, str]:
 
 def verify_password(password: str, password_hash: str, salt: str) -> bool:
     """
-    Verify a password candidate against a stored hash and salt using constant-time comparison
-    to prevent timing attacks.
-    
-    Args:
-        password: The candidate plaintext password.
-        password_hash: The stored hex-encoded hash.
-        salt: The stored hex-encoded salt.
-        
-    Returns:
-        bool: True if candidate matches the stored hash, False otherwise.
+    Verify a password candidate against a stored hash (supports Argon2id and legacy salted scrypt)
+    using constant-time comparison.
     """
-    if not password or not password_hash or not salt:
+    if not password or not password_hash:
+        return False
+
+    if str(password_hash).startswith("$argon2id$"):
+        return verify_password_argon2(password, password_hash)
+
+    if not salt:
         return False
 
     try:
@@ -370,6 +386,18 @@ def authenticate_user(
     is_valid = verify_password(password, row["password_hash"], row["salt"])
     if not is_valid:
         return None
+
+    # Transparently upgrade legacy scrypt or outdated Argon2id hashes to current Argon2id
+    if not str(row["password_hash"]).startswith("$argon2id$") or needs_rehash_argon2(row["password_hash"]):
+        try:
+            upgraded_hash = hash_password_argon2(password)
+            with get_connection(resolved_path) as conn:
+                conn.execute(
+                    "UPDATE users SET password_hash = ?, salt = 'argon2id', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (upgraded_hash, row["id"]),
+                )
+        except Exception as err:
+            logger.debug(f"Argon2id rehash skipped: {err}")
 
     return {
         "id": row["id"],

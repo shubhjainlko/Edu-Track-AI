@@ -29,7 +29,14 @@ from src.recommendations import (
     compare_progress_after_recommendations,
     build_recommendation_plan
 )
+from src.integrations.youtube_client import search_youtube_lessons
 from ui.study_habits_widget import render_study_habit_widget
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _cached_youtube_lessons(subject: str, topic: str, max_results: int = 3) -> Dict[str, Any]:
+    """Cached wrapper around YouTube Data API v3 lesson search."""
+    return search_youtube_lessons(query=topic, subject=subject, max_results=max_results)
 
 
 def _load_students_dataframe(db_path: Optional[Path] = None) -> pd.DataFrame:
@@ -186,6 +193,19 @@ def render_study_planner_view(
                         st.markdown(f"[▶️ Watch Recommended Lecture]({v_url})")
                     if lr.get("reading_ref"):
                         st.write(f"**Textbook Reference:** `{lr.get('reading_ref')}`")
+
+                    yt_res = _cached_youtube_lessons(
+                        subject=str(lr.get("subject") or ""),
+                        topic=str(lr.get("topic") or ""),
+                        max_results=3,
+                    )
+                    yt_items = lr.get("youtube_lessons") or yt_res.get("items", [])
+                    if yt_items:
+                        st.markdown("**🎥 YouTube Video Lessons:**")
+                        for vid in yt_items[:3]:
+                            ch = vid.get("channel_title")
+                            ch_suffix = f" — *{ch}*" if ch else ""
+                            st.markdown(f"- [{vid.get('title', 'Video Lesson')}]({vid.get('url')}){ch_suffix}")
 
                 with col_prac:
                     st.markdown("##### 📝 Progressive Practice Problem Sets")

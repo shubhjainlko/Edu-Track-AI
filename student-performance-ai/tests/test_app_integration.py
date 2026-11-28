@@ -24,12 +24,14 @@ def test_ui_modules_import_cleanly():
     from ui.analytics_predictions import render_analytics_and_predictions_view
     from ui.study_planner import render_study_planner_view
     from ui.reports_view import render_reports_and_export_view
+    from ui.faculty_workspace import render_faculty_workspace_view
 
     assert callable(render_student_management_tab)
     assert callable(render_academic_attendance_tab)
     assert callable(render_analytics_and_predictions_view)
     assert callable(render_study_planner_view)
     assert callable(render_reports_and_export_view)
+    assert callable(render_faculty_workspace_view)
 
 
 def test_reports_view_caching_and_helpers(tmp_path):
@@ -87,9 +89,25 @@ def test_app_py_syntax_and_structure():
 
 def test_styles_module_xss_escaping():
     """Verify ui.styles escapes dynamic HTML inputs safely."""
-    from ui.styles import render_risk_badge
+    from ui.styles import render_risk_badge, render_hero_banner
 
     badge = render_risk_badge('<script>alert("xss")</script> High Risk')
     assert "<script>" not in badge
     assert "&lt;script&gt;" in badge
     assert "risk-high" in badge
+
+    with patch("ui.styles.st") as mock_st:
+        render_hero_banner(
+            title="Edu Track AI",
+            subtitle="Test",
+            role="Admin",
+            user_name='<script>alert("x")</script>',
+            student_count=10,
+            models_loaded=3,
+            models_total=3,
+            dataset_ready=True,
+            db_ready=True,
+        )
+        rendered_html = mock_st.markdown.call_args[0][0]
+        assert "<script>" not in rendered_html
+        assert "&lt;script&gt;" in rendered_html
