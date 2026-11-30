@@ -143,11 +143,13 @@ def search_youtube_lessons(
     }
 
     try:
+        from src.resilience import measure_latency
         getter = http_get or requests.get
-        resp = getter(_YOUTUBE_SEARCH_URL, params=params, timeout=8)
-        if hasattr(resp, "raise_for_status"):
-            resp.raise_for_status()
-        payload = resp.json() if hasattr(resp, "json") else {}
+        with measure_latency("api.youtube.search"):
+            resp = getter(_YOUTUBE_SEARCH_URL, params=params, timeout=8)
+            if hasattr(resp, "raise_for_status"):
+                resp.raise_for_status()
+            payload = resp.json() if hasattr(resp, "json") else {}
 
         raw_items = payload.get("items", []) if isinstance(payload, dict) else []
         formatted: List[Dict[str, str]] = []

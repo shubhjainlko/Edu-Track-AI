@@ -111,16 +111,15 @@ def test_chatbot_session_keys_isolated_per_role() -> None:
 
 
 def test_app_wires_all_four_role_chatbots() -> None:
-    """Verify app.py imports render_role_chatbot and wires login, faculty, student, and admin scopes."""
-    app_path = ROOT_DIR / "app.py"
-    source = app_path.read_text(encoding="utf-8")
-    tree = ast.parse(source)
-
+    """Verify app.py and ui/pages wire login, faculty, student, and admin chatbot scopes."""
+    paths = [ROOT_DIR / "app.py", *(ROOT_DIR / "ui" / "pages").glob("*.py")]
     found_scopes: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "render_role_chatbot":
-            for kw in node.keywords:
-                if kw.arg == "scope_key" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
-                    found_scopes.add(kw.value.value)
+    for p in paths:
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "render_role_chatbot":
+                for kw in node.keywords:
+                    if kw.arg == "scope_key" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                        found_scopes.add(kw.value.value)
 
     assert {"login", "faculty", "student", "admin"}.issubset(found_scopes)

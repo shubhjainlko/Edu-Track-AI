@@ -8,7 +8,6 @@ attendance logging with strict validation, range checking, and descriptive error
 import sys
 from pathlib import Path
 from typing import Optional, Union, Dict, Any, List
-import sqlite3
 
 # Ensure project root is in sys.path
 _project_root = Path(__file__).resolve().parent.parent
@@ -16,9 +15,9 @@ if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
 try:
-    from src.db import get_connection, init_db
+    from src.db import DB_INTEGRITY_ERRORS, get_connection, init_db, is_unique_constraint_error, rows_to_dicts
 except ImportError:
-    from db import get_connection, init_db
+    from db import DB_INTEGRITY_ERRORS, get_connection, init_db, is_unique_constraint_error, rows_to_dicts
 
 
 class AcademicManagerError(Exception):
@@ -53,7 +52,7 @@ ALLOWED_ASSESSMENT_TYPES = {
 ALLOWED_ATTENDANCE_STATUSES = {"Present", "Absent", "Late"}
 
 
-def _verify_student_exists(conn: sqlite3.Connection, student_id: str) -> None:
+def _verify_student_exists(conn: Any, student_id: str) -> None:
     """Helper to verify student_id exists in students table."""
     cursor = conn.cursor()
     cursor.execute("SELECT 1 FROM students WHERE student_id = ? LIMIT 1;", (student_id,))
@@ -61,7 +60,7 @@ def _verify_student_exists(conn: sqlite3.Connection, student_id: str) -> None:
         raise StudentNotFoundError(f"Student with ID '{student_id}' does not exist in the database.")
 
 
-def _verify_subject_exists(conn: sqlite3.Connection, subject_code: str) -> None:
+def _verify_subject_exists(conn: Any, subject_code: str) -> None:
     """Helper to verify subject_code exists in subjects table."""
     cursor = conn.cursor()
     cursor.execute("SELECT 1 FROM subjects WHERE subject_code = ? LIMIT 1;", (subject_code,))
@@ -141,8 +140,8 @@ def add_subject(
             cursor = conn.cursor()
             cursor.execute(sql, (code_clean, name_clean, dept_clean, sem_int, max_marks_float, credits_int))
             return cursor.lastrowid
-    except sqlite3.IntegrityError as err:
-        if "UNIQUE constraint failed: subjects.subject_code" in str(err) or "UNIQUE" in str(err):
+    except DB_INTEGRITY_ERRORS as err:
+        if is_unique_constraint_error(err):
             raise DuplicateSubjectError(f"Subject with code '{code_clean}' already exists.") from err
         raise AcademicManagerError(f"Database error: {err}") from err
 
@@ -190,7 +189,7 @@ def list_subjects(
     with get_connection(db_path) as conn:
         cursor = conn.cursor()
         cursor.execute(sql, params)
-        return [dict(row) for row in cursor.fetchall()]
+        return rows_to_dicts(cursor)
 
 
 def record_assessment(
@@ -282,7 +281,9 @@ def record_attendance(
     status: str,
     session_date: Optional[str] = None,
     section: Optional[str] = None,
-    db_path: Optional[Union[str, Path]] = None
+    db_path: Optional[Union[str, Path]] = None,
+    actor_username: Optional[str] = None,
+    actor_role: Optional[str] = None,
 ) -> int:
     """
     Record attendance for a single student in a specific subject.
@@ -330,7 +331,21 @@ def record_attendance(
         _verify_subject_exists(conn, code_clean)
         cursor = conn.cursor()
         cursor.execute(sql, (sid_clean, code_clean, section_clean, date_clean, status_clean))
-        return cursor.lastrowid
+        row_id = cursor.lastrowid
+        conn.execute(
+            """
+            INSERT INTO audit_logs (actor_username, actor_role, action, target, details)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                str(actor_username or "system"),
+                str(actor_role or "Faculty"),
+                "Record Attendance",
+                sid_clean,
+                f"{code_clean} | {status_clean} ({date_clean or 'today'})",
+            ),
+        )
+        return row_id
 
 
 def bulk_record_attendance(
@@ -471,7 +486,7 @@ def calculate_attendance_summary(
     with get_connection(db_path) as conn:
         cursor = conn.cursor()
         cursor.execute(query_sql, params)
-        rows = cursor.fetchall()
+        rows = rows_to_dicts(cursor)
 
     summaries = []
     for r in rows:
@@ -588,7 +603,7 @@ def calculate_marks_summary(
     with get_connection(db_path) as conn:
         cursor = conn.cursor()
         cursor.execute(sql, params)
-        records = [dict(row) for row in cursor.fetchall()]
+        records = rows_to_dicts(cursor)
 
     if not records:
         empty_res = {
@@ -874,6 +889,8 @@ def upsert_faculty_exam_marks(
     topic: Optional[str] = None,
     recorded_date: Optional[str] = None,
     db_path: Optional[Union[str, Path]] = None,
+    actor_username: Optional[str] = None,
+    actor_role: Optional[str] = None,
 ) -> int:
     """
     Insert or update a student's Mid-Sem, End-Sem, or CCA (or other valid assessment_type)
@@ -936,7 +953,21 @@ def upsert_faculty_exam_marks(
             """,
             (sid, code, topic_clean, atype, obtained, max_m, date_clean),
         )
-        return int(cursor.lastrowid)
+        row_id = int(cursor.lastrowid)
+        conn.execute(
+            """
+            INSERT INTO audit_logs (actor_username, actor_role, action, target, details)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                str(actor_username or "system"),
+                str(actor_role or "Faculty"),
+                "Update Exam Marks",
+                sid,
+                f"{code} | {atype}: {obtained}/{max_m}",
+            ),
+        )
+        return row_id
 
 
 def get_faculty_records(
@@ -986,39 +1017,36 @@ def get_faculty_records(
     mark_where = f"WHERE {' AND '.join(mark_conds)}" if mark_conds else ""
 
     with get_connection(db_path) as conn:
-        att_rows = [
-            dict(r)
-            for r in conn.execute(
-                f"""
-                SELECT a.id, a.student_id, s.full_name, COALESCE(s.cluster_id, 'Cluster-1') AS cluster_id,
-                       COALESCE(a.section, s.section, 'Sec-A') AS section,
-                       a.subject_code, a.session_date, a.status
-                FROM attendance_records a
-                JOIN students s ON a.student_id = s.student_id
-                {att_where}
-                ORDER BY a.session_date DESC, a.id DESC
-                LIMIT ?;
-                """,
-                att_params + [safe_limit],
-            ).fetchall()
-        ]
+        cursor = conn.cursor()
+        cursor.execute(
+            f"""
+            SELECT a.id, a.student_id, s.full_name, COALESCE(s.cluster_id, 'Cluster-1') AS cluster_id,
+                   COALESCE(a.section, s.section, 'Sec-A') AS section,
+                   a.subject_code, a.session_date, a.status
+            FROM attendance_records a
+            JOIN students s ON a.student_id = s.student_id
+            {att_where}
+            ORDER BY a.session_date DESC, a.id DESC
+            LIMIT ?;
+            """,
+            att_params + [safe_limit],
+        )
+        att_rows = rows_to_dicts(cursor)
 
-        mark_rows = [
-            dict(r)
-            for r in conn.execute(
-                f"""
-                SELECT ar.id, ar.student_id, s.full_name, COALESCE(s.cluster_id, 'Cluster-1') AS cluster_id,
-                       COALESCE(s.section, 'Sec-A') AS section,
-                       ar.subject_code, ar.assessment_type, ar.marks_obtained, ar.max_marks, ar.recorded_date
-                FROM academic_records ar
-                JOIN students s ON ar.student_id = s.student_id
-                {mark_where}
-                ORDER BY ar.recorded_date DESC, ar.id DESC
-                LIMIT ?;
-                """,
-                mark_params + [safe_limit],
-            ).fetchall()
-        ]
+        cursor.execute(
+            f"""
+            SELECT ar.id, ar.student_id, s.full_name, COALESCE(s.cluster_id, 'Cluster-1') AS cluster_id,
+                   COALESCE(s.section, 'Sec-A') AS section,
+                   ar.subject_code, ar.assessment_type, ar.marks_obtained, ar.max_marks, ar.recorded_date
+            FROM academic_records ar
+            JOIN students s ON ar.student_id = s.student_id
+            {mark_where}
+            ORDER BY ar.recorded_date DESC, ar.id DESC
+            LIMIT ?;
+            """,
+            mark_params + [safe_limit],
+        )
+        mark_rows = rows_to_dicts(cursor)
 
     for m in mark_rows:
         m["percentage"] = compute_score_percentage(m["marks_obtained"], m["max_marks"])

@@ -18,10 +18,10 @@ if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
 try:
-    from src.db import get_connection, get_db_path, init_db
+    from src.db import get_connection, get_db_path, init_db, rows_to_dicts
     from src.academic_manager import compute_attendance_percentage, compute_score_percentage
 except ImportError:
-    from db import get_connection, get_db_path, init_db
+    from db import get_connection, get_db_path, init_db, rows_to_dicts
     from academic_manager import compute_attendance_percentage, compute_score_percentage
 
 
@@ -91,7 +91,7 @@ def detect_early_warnings(
             """,
             (sid,)
         )
-        assessments = [dict(r) for r in cursor.fetchall()]
+        assessments = rows_to_dicts(cursor)
 
         # 3. Fetch chronological attendance sessions
         cursor.execute(
@@ -103,7 +103,7 @@ def detect_early_warnings(
             """,
             (sid,)
         )
-        attendance_records = [dict(r) for r in cursor.fetchall()]
+        attendance_records = rows_to_dicts(cursor)
 
     # -------------------------------------------------------------
     # ASSESSMENT TREND ANALYSIS

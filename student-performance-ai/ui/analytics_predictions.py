@@ -55,7 +55,7 @@ def _cached_analytics_cohort_df(db_path_str: str) -> pd.DataFrame:
     return pd.DataFrame()
 
 
-@st.cache_resource
+@st.cache_resource(show_spinner=False)
 def _get_cached_all_models() -> Dict[str, Any]:
     """Load ML model artifacts once per process."""
     return load_all_models()

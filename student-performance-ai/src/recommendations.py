@@ -1875,3 +1875,95 @@ def simulate_student_what_if(
         "updated_study_focus": focus_msg,
         "is_decision_support_estimate": True,
     }
+
+
+def generate_spaced_repetition_plan(
+    weak_topics: Optional[Union[List[Dict[str, Any]], List[str], Dict[str, Any]]],
+    start_date: Optional[Union[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Generate a `+1`, `+3`, and `+7` day spaced-repetition revision queue from weak topics.
+
+    Each topic receives three chronological checkpoints:
+      - +1 day: Concept Recap & Formula Review
+      - +3 days: Active Recall & Self-Quiz
+      - +7 days: Timed Practice Problems
+    """
+    from datetime import date, datetime, timedelta
+
+    if start_date is None:
+        anchor = date.today()
+    elif isinstance(start_date, datetime):
+        anchor = start_date.date()
+    elif isinstance(start_date, date):
+        anchor = start_date
+    else:
+        anchor = date.fromisoformat(str(start_date).strip())
+
+    raw_items: List[Any]
+    if not weak_topics:
+        raw_items = []
+    elif isinstance(weak_topics, dict):
+        raw_items = [weak_topics]
+    else:
+        raw_items = list(weak_topics)
+
+    normalized: List[Dict[str, str]] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        if isinstance(item, dict):
+            t_name = str(item.get("topic") or item.get("weak_topic") or "").strip()
+            subj = str(item.get("subject") or "General Coursework").strip()
+            prio = str(item.get("priority") or item.get("priority_level") or "Medium").strip()
+        else:
+            t_name = str(item or "").strip()
+            subj = "General Coursework"
+            prio = "Medium"
+        if not t_name or t_name.lower() in ("none", "null") or t_name.lower() in seen:
+            continue
+        seen.add(t_name.lower())
+        normalized.append({"topic": t_name, "subject": subj, "priority": prio})
+
+    if not normalized:
+        return {
+            "start_date": anchor.isoformat(),
+            "checkpoints": [],
+            "total_reviews": 0,
+            "total_estimated_minutes": 0,
+            "topics_covered": [],
+            "message": "No weak topics flagged; schedule general weekly maintenance review.",
+        }
+
+    stages = (
+        (1, "+1 day", "Concept Recap & Formula Review", 20),
+        (3, "+3 days", "Active Recall & Self-Quiz", 25),
+        (7, "+7 days", "Timed Practice Problems", 35),
+    )
+
+    checkpoints: List[Dict[str, Any]] = []
+    for entry in normalized:
+        extra_mins = 5 if entry["priority"].lower() in ("high", "critical", "urgent") else 0
+        for offset_days, label, action, base_mins in stages:
+            review_dt = anchor + timedelta(days=offset_days)
+            checkpoints.append(
+                {
+                    "topic": entry["topic"],
+                    "subject": entry["subject"],
+                    "priority": entry["priority"],
+                    "offset_days": offset_days,
+                    "interval_label": label,
+                    "review_date": review_dt.isoformat(),
+                    "focus_action": action,
+                    "estimated_minutes": base_mins + extra_mins,
+                }
+            )
+
+    checkpoints.sort(key=lambda c: (c["review_date"], c["offset_days"], c["topic"]))
+    return {
+        "start_date": anchor.isoformat(),
+        "checkpoints": checkpoints,
+        "total_reviews": len(checkpoints),
+        "total_estimated_minutes": sum(int(c["estimated_minutes"]) for c in checkpoints),
+        "topics_covered": [t["topic"] for t in normalized],
+        "message": f"Generated {len(checkpoints)} spaced-repetition checkpoints across {len(normalized)} topic(s).",
+    }

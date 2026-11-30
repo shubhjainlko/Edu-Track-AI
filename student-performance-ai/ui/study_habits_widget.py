@@ -15,6 +15,7 @@ import streamlit as st
 from src.study_habits import (
     log_study_checkin,
     get_study_habit_summary,
+    get_spaced_repetition_schedule,
     delete_study_checkin,
     StudyHabitValidationError,
 )
@@ -158,3 +159,40 @@ def render_study_habit_widget(
                     st.rerun(scope="fragment")
     else:
         st.info("No study check-ins logged yet. Log your first session above to start a streak!")
+
+    # Spaced-Repetition (+1, +3, +7 day) Checklist
+    sr_rows = get_spaced_repetition_schedule(student_id=student_id, db_path=db_path)
+    if sr_rows:
+        with st.expander(f"🔁 Spaced-Repetition Review Checklist (+1 / +3 / +7 Days)", expanded=False):
+            st.dataframe(
+                pd.DataFrame(sr_rows)[["topic", "first_studied", "+1d", "+3d", "+7d", "sessions_count"]].rename(
+                    columns={
+                        "topic": "Topic",
+                        "first_studied": "Started",
+                        "sessions_count": "Sessions",
+                    }
+                ),
+                use_container_width=True,
+                hide_index=True,
+            )
+            sr_col1, sr_col2 = st.columns([3, 1])
+            with sr_col1:
+                sr_topic = st.selectbox(
+                    "Quick-complete spaced repetition review for topic",
+                    options=[r["topic"] for r in sr_rows],
+                    key=f"sr_topic_sel_{student_id}",
+                )
+            with sr_col2:
+                st.write("")
+                st.write("")
+                if st.button("✅ Log Review (+15m)", key=f"sr_log_btn_{student_id}", use_container_width=True):
+                    log_study_checkin(
+                        student_id=student_id,
+                        topic=sr_topic,
+                        minutes_studied=15,
+                        completed_target=True,
+                        checkin_date=date.today(),
+                        notes="Spaced-repetition review check-in",
+                        db_path=db_path,
+                    )
+                    st.rerun(scope="fragment")

@@ -8,13 +8,21 @@ and returns safe fallback guidance if the key is missing or an API error occurs.
 
 import logging
 import os
+import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_MODEL = "gemini-2.5-flash"
 _CLIENT_CACHE: Dict[str, Any] = {}
+_GEMINI_CACHE_TTL_SECONDS = 300
+_GEMINI_CACHE: Dict[Tuple[str, str, str, str], Tuple[float, Dict[str, Any]]] = {}
+
+
+def clear_gemini_cache() -> None:
+    """Clear the in-memory Gemini response TTL cache."""
+    _GEMINI_CACHE.clear()
 
 
 def _get_cached_genai_client(api_key: str) -> Any:
@@ -111,7 +119,10 @@ def generate_assistant_reply(
         }
 
     try:
-        from google.genai import types
+        try:
+            from google.genai import types
+        except ImportError:
+            types = None
 
         if client_factory is not None:
             client = client_factory(api_key)
@@ -119,6 +130,17 @@ def generate_assistant_reply(
             client = _get_cached_genai_client(api_key)
 
         model = model_name or os.getenv("GEMINI_MODEL", _DEFAULT_MODEL)
+        cache_key = (
+            str(model),
+            user_prompt,
+            system_instruction.strip(),
+            str(context_summary or "").strip(),
+        )
+        now_ts = time.time()
+        if client_factory is None and not history:
+            cached_entry = _GEMINI_CACHE.get(cache_key)
+            if cached_entry and (now_ts - cached_entry[0]) < _GEMINI_CACHE_TTL_SECONDS:
+                return dict(cached_entry[1])
 
         # Build concise conversation prompt
         parts: List[str] = []
@@ -136,15 +158,21 @@ def generate_assistant_reply(
         parts.append(f"Current User Question:\n{user_prompt}")
 
         full_prompt = "\n\n".join(parts)
-        config = types.GenerateContentConfig(
-            system_instruction=system_instruction.strip(),
-            temperature=0.4,
+        config = (
+            types.GenerateContentConfig(
+                system_instruction=system_instruction.strip(),
+                temperature=0.4,
+            )
+            if types is not None
+            else {"system_instruction": system_instruction.strip(), "temperature": 0.4}
         )
-        response = client.models.generate_content(
-            model=model,
-            contents=full_prompt,
-            config=config,
-        )
+        from src.resilience import measure_latency
+        with measure_latency("api.gemini.generate_content"):
+            response = client.models.generate_content(
+                model=model,
+                contents=full_prompt,
+                config=config,
+            )
         reply_text = getattr(response, "text", None)
         if not reply_text or not str(reply_text).strip():
             return {
@@ -152,9 +180,23 @@ def generate_assistant_reply(
                 "text": "The assistant returned an empty response. Please try rephrasing your question.",
                 "source": "fallback",
             }
-        return {"ok": True, "text": str(reply_text).strip(), "source": "gemini"}
+        result = {"ok": True, "text": str(reply_text).strip(), "source": "gemini"}
+        if client_factory is None and not history:
+            _GEMINI_CACHE[cache_key] = (now_ts, dict(result))
+        return result
     except Exception as err:
+        err_str = f"{type(err).__name__}: {err}".lower()
         logger.warning("Gemini API call failed safely: %s", type(err).__name__)
+        if "429" in err_str or "resourceexhausted" in err_str or "rate limit" in err_str or "quota" in err_str:
+            return {
+                "ok": False,
+                "rate_limited": True,
+                "text": (
+                    "Live Gemini quota/rate limit (429) reached. "
+                    "Please wait a moment and try again, or use the built-in analytics and study planner."
+                ),
+                "source": "fallback",
+            }
         return {
             "ok": False,
             "text": (

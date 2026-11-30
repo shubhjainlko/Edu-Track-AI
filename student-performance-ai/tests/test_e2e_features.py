@@ -40,13 +40,17 @@ def test_e2e_landing_page_and_auth_flows(tmp_path: Path, monkeypatch: pytest.Mon
     import py_compile
 
     app_path = ROOT_DIR / "app.py"
+    login_path = ROOT_DIR / "ui" / "pages" / "login.py"
     py_compile.compile(str(app_path), doraise=True)
+    py_compile.compile(str(login_path), doraise=True)
     app_src = app_path.read_text(encoding="utf-8")
+    login_src = login_path.read_text(encoding="utf-8")
     tree = ast.parse(app_src)
     assert any(isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "stop" for n in ast.walk(tree))
-    for label in ("🛡️ Admin", "👨‍🏫 Staff / Faculty", "🎓 Student"):
-        assert label in app_src
-    assert "login_lockout_until" in app_src
+    assert "render_split_login_page" in app_src
+    for label in ("Admin", "Staff / Faculty", "Student"):
+        assert label in login_src
+    assert "login_lockout_until" in login_src
 
     db_file = tmp_path / "e2e_auth.db"
     monkeypatch.setenv("EDUTRACK_DB_PATH", str(db_file))
@@ -161,55 +165,138 @@ def test_e2e_student_isolation_study_plan_and_admin_audit(tmp_path: Path, monkey
 
 
 def test_design_system_shell_and_capabilities_grid() -> None:
-    """Verify design tokens, chamfered utility class, left rail/header shell, and 3x2 capabilities grid."""
-    styles_src = (ROOT_DIR / "ui" / "styles.py").read_text(encoding="utf-8")
+    """Verify Verdant Scholar design tokens, CSS shell, UI primitives, and brand assets."""
+    theme_src = (ROOT_DIR / "ui" / "theme.py").read_text(encoding="utf-8")
+    css_src = (ROOT_DIR / "ui" / "styles.css").read_text(encoding="utf-8")
+    primitives_src = (ROOT_DIR / "ui" / "components" / "primitives.py").read_text(encoding="utf-8")
+    layout_src = (ROOT_DIR / "ui" / "components" / "layout.py").read_text(encoding="utf-8")
+    config_src = (ROOT_DIR / ".streamlit" / "config.toml").read_text(encoding="utf-8")
+
     for token in (
-        "#6366F1",
-        "#0B3B60",
-        "#374151",
+        "#0F5C54",
+        "#2DD4BF",
+        "#C2593F",
+        "brand_logo_svg",
+        "style_plotly_chart",
+    ):
+        assert token in theme_src
+
+    assert "#0F5C54" in config_src
+    assert "#F7F8F6" in config_src
+
+    for css_token in (
         "Plus Jakarta Sans",
         "Inter",
-        "chamfer-br",
-        "polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%)",
-        "64px",
-        "Launch Dashboard",
+        ".edu-card",
+        ".edu-kpi",
+        ".edu-badge",
+        ".edu-topbar",
+        ".edu-skeleton",
     ):
-        assert token in styles_src
+        assert css_token in css_src
 
-    for cap in (
-        "AI Predictive Grading",
-        "Automated Attendance Sync",
-        "Curriculum & Outcome Mapping",
-        "Real-Time Risk Alerts",
-        "Accreditation & NAAC/NBA Analytics",
-        "Smart Exam Scheduling",
-    ):
-        assert cap in styles_src
+    for fn_name in ("kpi_card", "section_header", "risk_badge", "status_chip", "empty_state", "info_callout"):
+        assert f"def {fn_name}" in primitives_src
 
-    for sec_token in (
-        "PLATFORM MODULES",
-        "Academic Tracking",
-        "AI Performance Insights",
-        "Examination &amp; Results" if False else "Examination & Results",
-        "READ MORE ↗",
-        "ABOUT EDU TRACK AI",
-        "EXPLORE PLATFORM ↗",
-        "OUTCOME OVERVIEW",
-        "REAL-TIME INSTITUTIONAL IMPACT",
-        "98.4%",
-        "42%",
-        "150+",
-        "SUPPORTED ECOSYSTEMS",
-        "Google Classroom",
-        "Moodle",
-        "Canvas",
-        "SAP",
-        "AI TRACKING MODULES",
-        "#0D9488",
-    ):
-        assert sec_token in styles_src
-
-    assert (ROOT_DIR / "ui" / "assets" / "collaboration_dashboard.png").exists()
-    assert (ROOT_DIR / "ui" / "assets" / "campus_preview.png").exists()
+    assert "def render_grouped_sidebar" in layout_src
+    assert "def render_top_bar" in layout_src
     assert (ROOT_DIR / "static" / "logo.png").exists()
     assert (ROOT_DIR / "static" / "favicon.ico").exists()
+
+
+def test_login_lockout_after_three_failed_attempts() -> None:
+    """Verify login locks for 3 minutes (180s) after 3 failed attempts for session and username."""
+    from ui.pages.login import (
+        LOCKOUT_DURATION_SECONDS,
+        MAX_LOGIN_ATTEMPTS,
+        clear_login_lockout,
+        format_lockout_remaining,
+        get_login_lockout_remaining,
+        record_failed_login_attempt,
+    )
+
+    assert MAX_LOGIN_ATTEMPTS == 3
+    assert LOCKOUT_DURATION_SECONDS == 180.0
+
+    state: dict = {}
+    t0 = 1_000_000.0
+    clear_login_lockout(state, "locktest@edutrack.local")
+
+    # 1st and 2nd failed attempts should not lock yet
+    locked1, rem1, sec1 = record_failed_login_attempt(state, "locktest@edutrack.local", now_ts=t0)
+    assert (locked1, rem1, sec1) == (False, 2, 0.0)
+    locked2, rem2, sec2 = record_failed_login_attempt(state, "locktest@edutrack.local", now_ts=t0 + 5)
+    assert (locked2, rem2, sec2) == (False, 1, 0.0)
+
+    # 3rd failed attempt locks for 180 seconds (3 minutes)
+    locked3, rem3, sec3 = record_failed_login_attempt(state, "locktest@edutrack.local", now_ts=t0 + 10)
+    assert locked3 is True
+    assert rem3 == 0
+    assert sec3 == 180.0
+    assert get_login_lockout_remaining(state, "locktest@edutrack.local", now_ts=t0 + 10) == 180.0
+
+    # Even in a fresh session, the locked username stays locked until 180s elapses
+    fresh_state: dict = {}
+    assert get_login_lockout_remaining(fresh_state, "LOCKTEST@edutrack.local", now_ts=t0 + 100) == 90.0
+    assert format_lockout_remaining(90.0) == "1m 30s"
+
+    # Unlocked after 180s elapses
+    assert get_login_lockout_remaining(state, "locktest@edutrack.local", now_ts=t0 + 191) == 0.0
+    clear_login_lockout(state, "locktest@edutrack.local")
+    assert get_login_lockout_remaining(state, "locktest@edutrack.local", now_ts=t0 + 10) == 0.0
+
+
+def test_mobile_responsive_css_and_admin_only_encrypted_credentials(tmp_path: Path) -> None:
+    """Verify mobile-responsive CSS rules and Admin-only Argon2id credential access."""
+    css_src = (ROOT_DIR / "ui" / "styles.css").read_text(encoding="utf-8")
+    for mobile_token in (
+        "@media (max-width: 768px)",
+        'div[data-testid="stHorizontalBlock"]',
+        "flex-direction: column !important;",
+        "min-height: 44px !important;",
+        "overflow-x: hidden !important;",
+    ):
+        assert mobile_token in css_src
+
+    from src.auth import (
+        authenticate_user,
+        get_user_credential_security_summary,
+        update_user_password,
+    )
+    from src.db import get_connection
+
+    db_file = tmp_path / "admin_cred.db"
+    created = create_user(
+        "mobile_faculty",
+        "FacultySecret#99",
+        "Teacher",
+        "Dr. Mobile Faculty",
+        db_path=db_file,
+        actor_role="Admin",
+        use_argon2=True,
+    )
+    assert created["username"] == "mobile_faculty"
+
+    # Non-admin roles must be denied access to user credential lists, resets, and audits
+    for non_admin in ("Teacher", "Student"):
+        with pytest.raises(PermissionError):
+            list_users(db_path=db_file, actor_role=non_admin)
+        with pytest.raises(PermissionError):
+            update_user_password("mobile_faculty", "HackPass#123", db_path=db_file, actor_role=non_admin)
+        with pytest.raises(PermissionError):
+            get_user_credential_security_summary(actor_role=non_admin, db_path=db_file)
+
+    # Admin can audit protection status without ever seeing plaintext or raw hashes
+    audit = get_user_credential_security_summary(actor_role="Admin", db_path=db_file)
+    assert any(
+        row["username"] == "mobile_faculty"
+        and row["credential_protection"] == "Argon2id (Encrypted)"
+        and row["plaintext_stored"] is False
+        for row in audit
+    )
+    with get_connection(db_file) as conn:
+        db_row = conn.execute(
+            "SELECT password_hash FROM users WHERE username = ?", ("mobile_faculty",)
+        ).fetchone()
+    assert str(db_row["password_hash"]).startswith("$argon2id$")
+    assert authenticate_user("mobile_faculty", "FacultySecret#99", db_path=db_file) is not None

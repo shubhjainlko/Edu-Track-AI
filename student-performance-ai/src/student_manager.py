@@ -8,7 +8,6 @@ and clean data exports (list of dicts or Pandas DataFrames).
 import sys
 from pathlib import Path
 from typing import Optional, Union, Dict, Any, List
-import sqlite3
 
 # Ensure project root is in sys.path for direct script execution
 _project_root = Path(__file__).resolve().parent.parent
@@ -16,9 +15,9 @@ if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
 try:
-    from src.db import get_db_connection, get_db_path, init_db
+    from src.db import DB_INTEGRITY_ERRORS, get_db_connection, get_db_path, init_db, is_unique_constraint_error, rows_to_dicts
 except ImportError:
-    from db import get_db_connection, get_db_path, init_db
+    from db import DB_INTEGRITY_ERRORS, get_db_connection, get_db_path, init_db, is_unique_constraint_error, rows_to_dicts
 
 
 class StudentManagerError(Exception):
@@ -113,9 +112,8 @@ def add_student(
                 (student_id_clean, full_name_clean, email_clean, department_clean, semester_int, enrollment_year_int, status_clean)
             )
             return cursor.lastrowid
-    except sqlite3.IntegrityError as err:
-        error_msg = str(err)
-        if "UNIQUE constraint failed: students.student_id" in error_msg or "UNIQUE constraint" in error_msg:
+    except DB_INTEGRITY_ERRORS as err:
+        if is_unique_constraint_error(err):
             raise DuplicateStudentError(f"A student with student_id '{student_id_clean}' already exists.") from err
         raise StudentManagerError(f"Database integrity error: {err}") from err
 
@@ -147,7 +145,7 @@ def get_all_students(
     with get_db_connection(db_path) as conn:
         cursor = conn.cursor()
         cursor.execute(query_sql)
-        rows = [dict(row) for row in cursor.fetchall()]
+        rows = rows_to_dicts(cursor)
 
     if as_dataframe:
         try:
@@ -190,7 +188,7 @@ def search_students(
     with get_db_connection(db_path) as conn:
         cursor = conn.cursor()
         cursor.execute(search_sql, (search_term, search_term))
-        return [dict(row) for row in cursor.fetchall()]
+        return rows_to_dicts(cursor)
 
 
 def filter_students(
@@ -250,7 +248,7 @@ def filter_students(
     with get_db_connection(db_path) as conn:
         cursor = conn.cursor()
         cursor.execute(sql, params)
-        return [dict(row) for row in cursor.fetchall()]
+        return rows_to_dicts(cursor)
 
 
 ALLOWED_UPDATE_FIELDS = {"full_name", "email", "department", "semester", "status", "enrollment_year"}

@@ -21,9 +21,9 @@ if str(_pkg_root) not in sys.path:
     sys.path.insert(0, str(_pkg_root))
 
 try:
-    from src.db import get_connection, get_db_path, init_db
+    from src.db import get_connection, get_db_path, init_db, row_to_dict, rows_to_dicts
 except ImportError:
-    from db import get_connection, get_db_path, init_db
+    from db import get_connection, get_db_path, init_db, row_to_dict, rows_to_dicts
 
 try:
     from src.security.auth import (
@@ -47,8 +47,10 @@ logger = logging.getLogger(__name__)
 ROLE_ADMIN = "Admin"
 ROLE_TEACHER = "Teacher"
 ROLE_STUDENT = "Student"
+ROLE_PARENT = "Parent"
+ROLE_GUARDIAN = "Guardian"
 
-VALID_ROLES = (ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT)
+VALID_ROLES = (ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT, ROLE_PARENT, ROLE_GUARDIAN)
 
 PERM_SYSTEM_ADMIN = "system_admin"
 PERM_MANAGE_USERS = "manage_users"
@@ -85,6 +87,14 @@ ROLE_PERMISSIONS: Dict[str, set[str]] = {
         PERM_RUN_BATCH_PREDICTIONS,
     },
     ROLE_STUDENT: {
+        PERM_VIEW_OWN_REPORT,
+        PERM_VIEW_OWN_DIAGNOSTICS,
+    },
+    ROLE_PARENT: {
+        PERM_VIEW_OWN_REPORT,
+        PERM_VIEW_OWN_DIAGNOSTICS,
+    },
+    ROLE_GUARDIAN: {
         PERM_VIEW_OWN_REPORT,
         PERM_VIEW_OWN_DIAGNOSTICS,
     },
@@ -273,13 +283,21 @@ def filter_students_for_user(
 # USER MANAGEMENT & PERSISTENCE
 # =============================================================================
 
+def _require_admin_actor(actor_role: Optional[str]) -> None:
+    """Enforce Admin-only access when an actor_role is explicitly supplied."""
+    if actor_role is not None and str(actor_role).strip() != ROLE_ADMIN:
+        raise PermissionError("Access denied: only Admin can access or modify user credentials.")
+
+
 def create_user(
     username: str,
     password: str,
     role: str,
     full_name: str,
     student_id: Optional[str] = None,
-    db_path: Optional[Union[str, Path]] = None
+    db_path: Optional[Union[str, Path]] = None,
+    actor_role: Optional[str] = None,
+    use_argon2: bool = False,
 ) -> Dict[str, Any]:
     """
     Create a new user account with salted password hashing and role assignment.
@@ -291,10 +309,13 @@ def create_user(
         full_name: Full display name.
         student_id: Optional student_id linkage (required for Student role).
         db_path: Optional custom SQLite database path.
+        actor_role: Optional caller role; when provided, must be Admin.
+        use_argon2: Store an Argon2id ($argon2id$...) hash directly when True.
         
     Returns:
         Dict[str, Any]: Sanitized user summary dictionary (excluding password_hash and salt).
     """
+    _require_admin_actor(actor_role)
     username_clean = username.strip().lower()
     if len(username_clean) < 3:
         raise ValueError("Username must be at least 3 characters.")
@@ -305,13 +326,17 @@ def create_user(
     if not password or len(password) < 6:
         raise ValueError("Password must be at least 6 characters.")
 
-    if role == ROLE_STUDENT and not student_id:
-        raise ValueError("A student user account must be linked to a valid student_id.")
+    if role in (ROLE_STUDENT, ROLE_PARENT, ROLE_GUARDIAN) and not student_id:
+        raise ValueError(f"A {role} user account must be linked to a valid student_id.")
 
     resolved_path = get_db_path(db_path)
     init_db(resolved_path)
 
-    pwd_hash, salt = hash_password(password)
+    if use_argon2:
+        pwd_hash = hash_password_argon2(password)
+        salt = "argon2id"
+    else:
+        pwd_hash, salt = hash_password(password)
 
     sql = """
         INSERT INTO users (username, password_hash, salt, role, full_name, student_id, is_active)
@@ -443,12 +468,13 @@ def get_user_by_username(
     if row is None:
         return None
 
-    return dict(row)
+    return row_to_dict(row, cursor)
 
 
 def list_users(
     role: Optional[str] = None,
-    db_path: Optional[Union[str, Path]] = None
+    db_path: Optional[Union[str, Path]] = None,
+    actor_role: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     List registered user accounts (excluding password hashes and salts).
@@ -456,10 +482,12 @@ def list_users(
     Args:
         role: Optional role filter ("Admin", "Teacher", "Student").
         db_path: Optional SQLite database path.
+        actor_role: Optional caller role; when provided, must be Admin.
         
     Returns:
         List[Dict[str, Any]]: List of sanitized user accounts.
     """
+    _require_admin_actor(actor_role)
     resolved_path = get_db_path(db_path)
     init_db(resolved_path)
 
@@ -482,15 +510,51 @@ def list_users(
     with get_connection(resolved_path) as conn:
         cursor = conn.cursor()
         cursor.execute(sql, params)
-        rows = cursor.fetchall()
+        return rows_to_dicts(cursor)
 
-    return [dict(r) for r in rows]
+
+def get_user_credential_security_summary(
+    actor_role: str,
+    db_path: Optional[Union[str, Path]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Admin-only credential protection audit (never exposes plaintext or raw hashes).
+    Raises PermissionError if actor_role is not Admin.
+    """
+    if str(actor_role).strip() != ROLE_ADMIN:
+        raise PermissionError("Access denied: only Admin can inspect credential protection status.")
+
+    resolved_path = get_db_path(db_path)
+    init_db(resolved_path)
+    sql = "SELECT id, username, role, password_hash, is_active FROM users ORDER BY id ASC"
+    with get_connection(resolved_path) as conn:
+        cursor = conn.cursor()
+        cursor.execute(sql)
+        rows = rows_to_dicts(cursor)
+
+    summary: List[Dict[str, Any]] = []
+    for r in rows:
+        p_hash = str(r.get("password_hash") or "")
+        scheme = "Argon2id (Encrypted)" if p_hash.startswith("$argon2id$") else "Salted Scrypt Hash"
+        summary.append(
+            {
+                "id": r.get("id"),
+                "username": r.get("username"),
+                "role": r.get("role"),
+                "credential_protection": scheme,
+                "plaintext_stored": False,
+                "is_active": bool(r.get("is_active")),
+            }
+        )
+    return summary
 
 
 def update_user_password(
     username: str,
     new_password: str,
-    db_path: Optional[Union[str, Path]] = None
+    db_path: Optional[Union[str, Path]] = None,
+    actor_role: Optional[str] = None,
+    use_argon2: bool = False,
 ) -> bool:
     """
     Update a user's password with a new salted hash.
@@ -499,15 +563,22 @@ def update_user_password(
         username: Target username.
         new_password: New plaintext password candidate.
         db_path: Optional SQLite database path.
+        actor_role: Optional caller role; when provided, must be Admin.
+        use_argon2: Store an Argon2id ($argon2id$...) hash directly when True.
         
     Returns:
         bool: True if updated successfully, False if user does not exist.
     """
+    _require_admin_actor(actor_role)
     if not new_password or len(new_password) < 6:
         raise ValueError("New password must be at least 6 characters.")
 
     resolved_path = get_db_path(db_path)
-    new_hash, new_salt = hash_password(new_password)
+    if use_argon2:
+        new_hash = hash_password_argon2(new_password)
+        new_salt = "argon2id"
+    else:
+        new_hash, new_salt = hash_password(new_password)
 
     sql = """
         UPDATE users
@@ -521,9 +592,54 @@ def update_user_password(
         return cursor.rowcount > 0
 
 
+def update_user_role(
+    username: str,
+    new_role: str,
+    db_path: Optional[Union[str, Path]] = None,
+    actor_role: Optional[str] = None,
+    actor_username: Optional[str] = None,
+) -> bool:
+    """
+    Update a user's assigned role (`Admin`, `Teacher`, `Student`) and record the change in `audit_logs`.
+    """
+    _require_admin_actor(actor_role)
+    role_clean = str(new_role or "").strip()
+    if role_clean not in VALID_ROLES:
+        raise ValueError(f"Invalid role '{new_role}'. Must be one of {VALID_ROLES}.")
+
+    uname = username.strip().lower()
+    resolved_path = get_db_path(db_path)
+    with get_connection(resolved_path) as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT role FROM users WHERE username = ?", (uname,))
+        prev = cur.fetchone()
+        if not prev:
+            return False
+        old_role = prev["role"]
+        cur.execute(
+            "UPDATE users SET role = ?, updated_at = CURRENT_TIMESTAMP WHERE username = ?",
+            (role_clean, uname),
+        )
+        conn.execute(
+            """
+            INSERT INTO audit_logs (actor_username, actor_role, action, target, details)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                str(actor_username or "admin"),
+                str(actor_role or ROLE_ADMIN),
+                "Change User Role",
+                uname,
+                f"{old_role} -> {role_clean}",
+            ),
+        )
+        return cur.rowcount > 0
+
+
 def delete_user(
     username: str,
-    db_path: Optional[Union[str, Path]] = None
+    db_path: Optional[Union[str, Path]] = None,
+    actor_role: Optional[str] = None,
 ) -> bool:
     """
     Delete a user account by username.
@@ -531,10 +647,12 @@ def delete_user(
     Args:
         username: Username to delete.
         db_path: Optional SQLite database path.
+        actor_role: Optional caller role; when provided, must be Admin.
         
     Returns:
         bool: True if deleted, False if user not found.
     """
+    _require_admin_actor(actor_role)
     resolved_path = get_db_path(db_path)
     sql = "DELETE FROM users WHERE username = ?"
 

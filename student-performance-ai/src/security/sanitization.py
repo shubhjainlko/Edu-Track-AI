@@ -8,6 +8,7 @@ Provides defense-in-depth utilities for:
 
 from __future__ import annotations
 
+import html
 import io
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence, Tuple
@@ -98,3 +99,44 @@ def validate_uploaded_csv(
                 raise ValueError(f"Column '{col}' contains values outside allowed range [{lo}, {hi}].")
 
     return df
+
+
+def escape_html_text(value: Any) -> str:
+    """Safely HTML-escape any dynamic string before rendering in HTML."""
+    return html.escape("" if value is None else str(value), quote=True)
+
+
+def validate_login_inputs(identifier: str, password: str) -> Tuple[str, str]:
+    """Validate login form credentials format before authentication."""
+    ident = str(identifier or "").strip()
+    pwd = str(password or "")
+    if len(ident) < 3:
+        raise ValueError("Please enter a valid email or username (at least 3 characters).")
+    if not pwd:
+        raise ValueError("Please enter your password.")
+    return ident, pwd
+
+
+def validate_marks_input(marks_obtained: float, max_marks: float = 100.0) -> Tuple[float, float]:
+    """Validate numeric exam marks bounds (`0 <= marks_obtained <= max_marks`, `max_marks > 0`)."""
+    try:
+        m = float(marks_obtained)
+        mx = float(max_marks)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Marks and max marks must be valid numbers.") from exc
+    if mx <= 0:
+        raise ValueError("Maximum marks must be greater than 0.")
+    if m < 0 or m > mx:
+        raise ValueError(f"Marks obtained ({m}) must be between 0 and {mx}.")
+    return m, mx
+
+
+def validate_attendance_input(attendance_pct: float) -> float:
+    """Validate attendance percentage bounds (`0 <= attendance_pct <= 100`)."""
+    try:
+        att = float(attendance_pct)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Attendance percentage must be a valid number.") from exc
+    if att < 0 or att > 100:
+        raise ValueError(f"Attendance percentage ({att}) must be between 0 and 100.")
+    return att

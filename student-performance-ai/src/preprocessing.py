@@ -9,6 +9,7 @@ Provides modular data loading from CSV/SQLite and robust data cleaning:
 - Summary audit logging in compliance with AGENTS.md guardrails
 """
 
+import io
 import os
 import sys
 import logging
@@ -486,4 +487,427 @@ except ImportError:
         analyze_attendance_impact,
         run_full_eda
     )
+
+
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def sanitize_csv_value(value: Any) -> str:
+    """Neutralize CSV formula-injection prefixes (`=`, `+`, `-`, `@`, `\\t`, `\\r`)."""
+    if value is None:
+        return ""
+    text = str(value)
+    if text.startswith(_CSV_FORMULA_PREFIXES):
+        return f"'{text}"
+    return text
+
+
+def build_cohort_csv_template() -> str:
+    """Return a sample Phase 1 cohort CSV import template."""
+    return (
+        "student_id,full_name,department,semester,section,email,attendance_pct,marks_pct\n"
+        "STU301,Riya Nair,CSE,4,Sec-A,riya.nair@bmsit.in,88.5,84.0\n"
+    )
+
+
+def format_sanitized_csv_rows(rows: List[Dict[str, Any]]) -> str:
+    """Serialize row dicts into a CSV string with formula-injection neutralization."""
+    import csv
+    import io
+
+    if not rows:
+        return ""
+    fieldnames = list(rows[0].keys())
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=fieldnames)
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({k: sanitize_csv_value(row.get(k, "")) for k in fieldnames})
+    return buf.getvalue()
+
+
+def preview_cohort_csv_import(
+    csv_payload: Union[bytes, str],
+    db_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """
+    Validate uploaded cohort CSV columns and rows without mutating the database.
+    Returns structured preview with `valid_rows`, `preview_rows` (formula-sanitized),
+    `error_rows` (with row-level messages), and `warnings` (in-CSV / DB duplicates).
+    """
+    import csv
+    import io
+
+    if isinstance(csv_payload, (bytes, bytearray)):
+        text = bytes(csv_payload).decode("utf-8-sig", errors="replace")
+    else:
+        text = str(csv_payload or "")
+
+    reader = csv.DictReader(io.StringIO(text.strip()))
+    fieldnames = [f.strip() for f in (reader.fieldnames or []) if f]
+    has_name_col = "full_name" in fieldnames or "name" in fieldnames
+    missing_cols = [c for c in ("student_id", "department", "semester") if c not in fieldnames]
+    if not has_name_col:
+        missing_cols.append("full_name")
+
+    if missing_cols:
+        return {
+            "ok": False,
+            "error": f"Missing required CSV columns: {', '.join(missing_cols)}",
+            "total_rows": 0,
+            "valid_rows": [],
+            "preview_rows": [],
+            "error_rows": [],
+            "warnings": [],
+        }
+
+    init_db(db_path)
+    try:
+        from src.db import rows_to_dicts
+    except ImportError:
+        from db import rows_to_dicts
+
+    with get_connection(db_path) as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT student_id FROM students;")
+        existing_ids = {str(r["student_id"]).strip().upper() for r in rows_to_dicts(cur)}
+
+    seen_in_csv: set[str] = set()
+    valid_rows: List[Dict[str, Any]] = []
+    preview_rows: List[Dict[str, Any]] = []
+    error_rows: List[Dict[str, Any]] = []
+    warnings: List[str] = []
+    total_rows = 0
+
+    for row_num, raw in enumerate(reader, start=2):
+        total_rows += 1
+        row = {str(k).strip(): (str(v).strip() if v is not None else "") for k, v in raw.items() if k is not None}
+        sid = row.get("student_id", "")
+        fname = row.get("full_name", "") or row.get("name", "")
+        dept = row.get("department", "")
+        section = row.get("section", "") or "Sec-A"
+        email = row.get("email", "") or None
+        status = row.get("status", "") or "Active"
+        errors: List[str] = []
+
+        if not sid:
+            errors.append("Blank student_id")
+        if not fname:
+            errors.append("Blank full_name")
+        if not dept:
+            errors.append("Blank department")
+
+        try:
+            sem = int(row.get("semester", ""))
+            if not (1 <= sem <= 12):
+                errors.append(f"semester ({sem}) must be between 1 and 12")
+        except ValueError:
+            sem = 0
+            errors.append("Non-numeric semester")
+
+        att_val: Optional[float] = None
+        if row.get("attendance_pct", "") != "":
+            try:
+                att_val = float(row["attendance_pct"])
+                if not (0.0 <= att_val <= 100.0):
+                    errors.append(f"attendance_pct ({att_val}) must be between 0 and 100")
+            except ValueError:
+                errors.append("Non-numeric attendance_pct")
+
+        marks_raw = row.get("marks_pct", "") or row.get("final_exam_score", "")
+        marks_val: Optional[float] = None
+        if marks_raw != "":
+            try:
+                marks_val = float(marks_raw)
+                if not (0.0 <= marks_val <= 100.0):
+                    errors.append(f"marks_pct ({marks_val}) must be between 0 and 100")
+            except ValueError:
+                errors.append("Non-numeric marks_pct")
+
+        sid_upper = sid.upper()
+        if sid_upper and sid_upper in seen_in_csv:
+            warnings.append(f"Row {row_num}: Duplicate student_id '{sanitize_csv_value(sid)}' in CSV.")
+        elif sid_upper and sid_upper in existing_ids:
+            warnings.append(f"Row {row_num}: Existing student_id '{sanitize_csv_value(sid)}' in DB (will update).")
+        if sid_upper:
+            seen_in_csv.add(sid_upper)
+
+        if errors:
+            error_rows.append(
+                {
+                    "row_number": row_num,
+                    "student_id": sanitize_csv_value(sid),
+                    "full_name": sanitize_csv_value(fname),
+                    "department": sanitize_csv_value(dept),
+                    "semester": sanitize_csv_value(row.get("semester", "")),
+                    "error": "; ".join(errors),
+                }
+            )
+        else:
+            record = {
+                "student_id": sid,
+                "full_name": fname,
+                "department": dept,
+                "semester": sem,
+                "section": section,
+                "email": email,
+                "status": status,
+                "attendance_pct": att_val,
+                "marks_pct": marks_val,
+            }
+            valid_rows.append(record)
+            preview_rows.append(
+                {
+                    "student_id": sanitize_csv_value(sid),
+                    "full_name": sanitize_csv_value(fname),
+                    "department": sanitize_csv_value(dept),
+                    "semester": sem,
+                    "section": sanitize_csv_value(section),
+                    "email": sanitize_csv_value(email or ""),
+                    "attendance_pct": att_val if att_val is not None else "",
+                    "marks_pct": marks_val if marks_val is not None else "",
+                }
+            )
+
+    return {
+        "ok": True,
+        "error": None,
+        "total_rows": total_rows,
+        "valid_rows": valid_rows,
+        "preview_rows": preview_rows,
+        "error_rows": error_rows,
+        "warnings": warnings,
+    }
+
+
+def commit_cohort_csv_import(
+    valid_rows: List[Dict[str, Any]],
+    actor_username: str = "admin",
+    actor_role: str = "Admin",
+    db_path: Optional[Union[str, Path]] = None,
+) -> int:
+    """Commit validated cohort rows to PostgreSQL/SQLite and log bulk import in `audit_logs`."""
+    if str(actor_role or "").strip() not in ("Admin", "Teacher"):
+        raise PermissionError("Only Admin or Teacher/Faculty roles may commit cohort CSV imports.")
+    if not valid_rows:
+        return 0
+
+    try:
+        from src.db import log_audit_event, upsert_student
+    except ImportError:
+        from db import log_audit_event, upsert_student
+
+    init_db(db_path)
+    saved = 0
+    for row in valid_rows:
+        upsert_student(row, db_path=db_path)
+        saved += 1
+
+    log_audit_event(
+        actor_username=actor_username,
+        actor_role=actor_role,
+        action="Batch Cohort CSV Import",
+        target=f"{saved} students",
+        details=f"Committed {saved} validated student rows via Phase 1 CSV importer",
+        db_path=db_path,
+    )
+    return saved
+
+
+def validate_upload_dataframe(
+    df: Optional[pd.DataFrame],
+    required_columns: Optional[List[str]] = None,
+    existing_student_ids: Optional[set[str]] = None,
+    require_attendance: bool = False,
+) -> Dict[str, Any]:
+    """
+    Validate an uploaded DataFrame for data-quality issues before ingestion:
+      1. Impossible marks (negative, marks_obtained > max_marks, or score pct outside 0–100).
+      2. Duplicate student_ids (within upload or conflicting with `existing_student_ids`).
+      3. Missing/invalid attendance (`attendance_pct` null or outside 0–100).
+      4. CSV formula-injection neutralization (`=`, `+`, `-`, `@`, `\\t`, `\\r`).
+    """
+    if df is None or df.empty:
+        return {
+            "valid": False,
+            "valid_rows": [],
+            "errors": [{"row": 0, "issue": "Uploaded dataset is empty."}],
+            "duplicate_ids": [],
+            "impossible_marks_rows": [],
+            "missing_attendance_rows": [],
+        }
+
+    req_cols = list(required_columns) if required_columns else ["student_id"]
+    if require_attendance and "attendance_pct" not in req_cols:
+        req_cols.append("attendance_pct")
+    missing_cols = [c for c in req_cols if c not in df.columns]
+    if missing_cols:
+        return {
+            "valid": False,
+            "valid_rows": [],
+            "errors": [{"row": 0, "issue": f"Missing required column(s): {missing_cols}"}],
+            "duplicate_ids": [],
+            "impossible_marks_rows": [],
+            "missing_attendance_rows": [],
+        }
+
+    seen_ids: set[str] = set()
+    existing_clean = {str(s).strip().upper() for s in (existing_student_ids or set())}
+    duplicate_ids: List[str] = []
+    impossible_marks_rows: List[int] = []
+    missing_attendance_rows: List[int] = []
+    errors: List[Dict[str, Any]] = []
+    valid_rows: List[Dict[str, Any]] = []
+
+    pct_cols = ("assignment_avg", "quiz_avg", "historical_score", "final_exam_score")
+
+    for idx, row in df.iterrows():
+        row_num = int(idx) + 1 if isinstance(idx, (int, np.integer)) else 1
+        row_errors: List[str] = []
+
+        sid = str(row.get("student_id") or "").strip()
+        if not sid:
+            row_errors.append("Missing student_id.")
+        else:
+            sid_u = sid.upper()
+            if sid_u in seen_ids or sid_u in existing_clean:
+                duplicate_ids.append(sid)
+                row_errors.append(f"Duplicate student_id '{sid}'.")
+            seen_ids.add(sid_u)
+
+        # Check attendance_pct if present or required
+        if "attendance_pct" in df.columns:
+            att_raw = row.get("attendance_pct")
+            if pd.isna(att_raw) or str(att_raw).strip() == "":
+                missing_attendance_rows.append(row_num)
+                row_errors.append("Missing attendance_pct.")
+            else:
+                try:
+                    att_val = float(att_raw)
+                    if att_val < 0 or att_val > 100:
+                        missing_attendance_rows.append(row_num)
+                        row_errors.append(f"attendance_pct ({att_val}) out of bounds [0, 100].")
+                except (TypeError, ValueError):
+                    missing_attendance_rows.append(row_num)
+                    row_errors.append("Non-numeric attendance_pct.")
+
+        # Check marks_obtained / max_marks if present
+        if "marks_obtained" in df.columns:
+            m_raw = row.get("marks_obtained")
+            mx_raw = row.get("max_marks", 100.0)
+            try:
+                m_val = float(m_raw)
+                mx_val = float(mx_raw) if not pd.isna(mx_raw) else 100.0
+                if mx_val <= 0 or m_val < 0 or m_val > mx_val:
+                    impossible_marks_rows.append(row_num)
+                    row_errors.append(f"Impossible marks: {m_val}/{mx_val}.")
+            except (TypeError, ValueError):
+                impossible_marks_rows.append(row_num)
+                row_errors.append("Non-numeric marks_obtained/max_marks.")
+
+        for pcol in pct_cols:
+            if pcol in df.columns and not pd.isna(row.get(pcol)):
+                try:
+                    pval = float(row.get(pcol))
+                    if pval < 0 or pval > 100:
+                        impossible_marks_rows.append(row_num)
+                        row_errors.append(f"{pcol} ({pval}) outside [0, 100].")
+                except (TypeError, ValueError):
+                    impossible_marks_rows.append(row_num)
+                    row_errors.append(f"Non-numeric {pcol}.")
+
+        if row_errors:
+            errors.append({"row": row_num, "student_id": sid, "issue": " ".join(row_errors)})
+        else:
+            sanitized = {
+                str(k): (sanitize_csv_value(v) if isinstance(v, str) else v)
+                for k, v in row.to_dict().items()
+            }
+            valid_rows.append(sanitized)
+
+    return {
+        "valid": len(errors) == 0,
+        "valid_rows": valid_rows,
+        "errors": errors,
+        "duplicate_ids": sorted(set(duplicate_ids)),
+        "impossible_marks_rows": sorted(set(impossible_marks_rows)),
+        "missing_attendance_rows": sorted(set(missing_attendance_rows)),
+    }
+
+
+def preview_tabular_upload(
+    file_name: str,
+    raw_bytes: bytes,
+    required_columns: Optional[List[str]] = None,
+    existing_student_ids: Optional[set[str]] = None,
+    require_attendance: bool = False,
+) -> Dict[str, Any]:
+    """
+    Parse and validate a `.csv` or `.xlsx` upload before database commit.
+    """
+    ext = Path(str(file_name or "")).suffix.lower()
+    if ext not in (".csv", ".xlsx"):
+        return {
+            "valid": False,
+            "valid_rows": [],
+            "errors": [{"row": 0, "issue": f"Unsupported file extension '{ext or 'none'}'. Use .csv or .xlsx."}],
+            "duplicate_ids": [],
+            "impossible_marks_rows": [],
+            "missing_attendance_rows": [],
+        }
+    if not raw_bytes:
+        return {
+            "valid": False,
+            "valid_rows": [],
+            "errors": [{"row": 0, "issue": "Uploaded file is empty."}],
+            "duplicate_ids": [],
+            "impossible_marks_rows": [],
+            "missing_attendance_rows": [],
+        }
+
+    try:
+        if ext == ".csv":
+            df = pd.read_csv(io.BytesIO(raw_bytes))
+        else:
+            df = pd.read_excel(io.BytesIO(raw_bytes))
+    except Exception as exc:
+        return {
+            "valid": False,
+            "valid_rows": [],
+            "errors": [{"row": 0, "issue": f"Could not parse {ext} file ({type(exc).__name__})."}],
+            "duplicate_ids": [],
+            "impossible_marks_rows": [],
+            "missing_attendance_rows": [],
+        }
+
+    return validate_upload_dataframe(
+        df,
+        required_columns=required_columns,
+        existing_student_ids=existing_student_ids,
+        require_attendance=require_attendance,
+    )
+
+
+def export_sanitized_csv_bytes(df: pd.DataFrame) -> bytes:
+    """Export a DataFrame to UTF-8 CSV bytes with formula-injection neutralization."""
+    if df is None or df.empty:
+        return b""
+    safe_df = df.copy()
+    for col in safe_df.columns:
+        if pd.api.types.is_object_dtype(safe_df[col]) or pd.api.types.is_string_dtype(safe_df[col]):
+            safe_df[col] = safe_df[col].map(lambda v: sanitize_csv_value(v) if isinstance(v, str) else v)
+    return safe_df.to_csv(index=False).encode("utf-8")
+
+
+def export_sanitized_excel_bytes(df: pd.DataFrame) -> bytes:
+    """Export a DataFrame to `.xlsx` bytes with formula-injection neutralization."""
+    if df is None or df.empty:
+        return b""
+    safe_df = df.copy()
+    for col in safe_df.columns:
+        if pd.api.types.is_object_dtype(safe_df[col]) or pd.api.types.is_string_dtype(safe_df[col]):
+            safe_df[col] = safe_df[col].map(lambda v: sanitize_csv_value(v) if isinstance(v, str) else v)
+    buf = io.BytesIO()
+    safe_df.to_excel(buf, index=False)
+    return buf.getvalue()
 

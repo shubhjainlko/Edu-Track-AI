@@ -728,3 +728,64 @@ def compare_cohorts(
         "takeaways": takeaways,
         "summary_text": "\n".join(f"- {t}" for t in takeaways),
     }
+
+
+def compute_semester_and_cohort_trends(df: Optional[pd.DataFrame]) -> Dict[str, Any]:
+    """
+    Compute semester-over-semester performance, attendance, and risk trends
+    plus section/cohort comparisons. Handles empty or single-semester datasets cleanly.
+    """
+    if df is None or df.empty:
+        return {
+            "semester_trends": pd.DataFrame(columns=["semester", "student_count", "avg_score", "avg_attendance", "high_risk_pct"]),
+            "cohort_comparison": pd.DataFrame(),
+            "semester_over_semester_delta": None,
+            "is_single_term": True,
+            "summary": "No records available for multi-term trend analysis.",
+        }
+
+    work = df.copy()
+    score_col = next((c for c in ("final_exam_score", "predicted_marks", "assignment_avg") if c in work.columns), None)
+    sem_col = "semester" if "semester" in work.columns else None
+
+    sem_df = pd.DataFrame(columns=["semester", "student_count", "avg_score", "avg_attendance", "high_risk_pct"])
+    delta: Optional[float] = None
+    if sem_col:
+        work["_sem_num"] = pd.to_numeric(work[sem_col], errors="coerce")
+        valid_sem = work.dropna(subset=["_sem_num"])
+        rows: List[Dict[str, Any]] = []
+        for sem_val, grp in valid_sem.groupby("_sem_num"):
+            avg_s = round(float(pd.to_numeric(grp[score_col], errors="coerce").mean() or 0.0), 2) if score_col else 0.0
+            avg_a = round(float(pd.to_numeric(grp["attendance_pct"], errors="coerce").mean() or 0.0), 2) if "attendance_pct" in grp.columns else 0.0
+            high_p = round(float((grp["risk_tier"].astype(str) == "High Risk").mean() * 100.0), 2) if "risk_tier" in grp.columns else 0.0
+            rows.append(
+                {
+                    "semester": int(sem_val),
+                    "student_count": int(len(grp)),
+                    "avg_score": avg_s,
+                    "avg_attendance": avg_a,
+                    "high_risk_pct": high_p,
+                }
+            )
+        if rows:
+            sem_df = pd.DataFrame(rows).sort_values("semester").reset_index(drop=True)
+            if len(sem_df) >= 2:
+                delta = round(float(sem_df.iloc[-1]["avg_score"] - sem_df.iloc[-2]["avg_score"]), 2)
+
+    group_col = "section" if "section" in work.columns else ("department" if "department" in work.columns else "semester")
+    cohort_res = compare_cohorts(work, group_col=group_col) if group_col in work.columns else {"cohort_summary": pd.DataFrame()}
+
+    is_single = len(sem_df) <= 1
+    if is_single:
+        summary_msg = "Single-term dataset detected; semester trend will expand as additional terms are recorded."
+    else:
+        sign = "+" if (delta or 0.0) >= 0 else ""
+        summary_msg = f"Latest semester avg score change vs previous term: {sign}{delta:.2f} percentage points."
+
+    return {
+        "semester_trends": sem_df,
+        "cohort_comparison": cohort_res.get("cohort_summary", pd.DataFrame()),
+        "semester_over_semester_delta": delta,
+        "is_single_term": is_single,
+        "summary": summary_msg,
+    }

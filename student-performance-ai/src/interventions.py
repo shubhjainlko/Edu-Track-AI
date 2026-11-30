@@ -21,15 +21,18 @@ if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
 try:
-    from src.db import get_connection, get_db_path, init_db
+    from src.db import get_connection, get_db_path, init_db, log_audit_event, row_to_dict, rows_to_dicts
+    from src.security.rbac import PERM_MANAGE_INTERVENTIONS, require_permission
 except ImportError:
-    from db import get_connection, get_db_path, init_db
+    from db import get_connection, get_db_path, init_db, log_audit_event, row_to_dict, rows_to_dicts
+    from security.rbac import PERM_MANAGE_INTERVENTIONS, require_permission
 
 
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
-ALLOWED_STATUSES = {"Open", "In Progress", "Resolved", "Cancelled"}
+ALLOWED_STATUSES = {"Open", "In Progress", "Completed", "Resolved", "Cancelled"}
+ALLOWED_HELPED_STATUSES = {"Pending", "Helped", "Partially Helped", "Did Not Help"}
 
 
 # ---------------------------------------------------------------------------
@@ -60,6 +63,10 @@ def log_intervention(
     status: str = "Open",
     due_date: Optional[str] = None,
     db_path: Optional[Union[str, Path]] = None,
+    actor_username: str = "educator",
+    actor_role: str = "Teacher",
+    write_audit: bool = True,
+    actor: Optional[Dict[str, Any]] = None,
 ) -> int:
     """
     Log a new educator intervention for a specific student.
@@ -80,6 +87,8 @@ def log_intervention(
     Raises:
         InterventionValidationError: If student_id or action_taken are blank, or status is invalid.
     """
+    if actor is not None:
+        require_permission(actor, PERM_MANAGE_INTERVENTIONS)
     if not student_id or not str(student_id).strip():
         raise InterventionValidationError("'student_id' is required and cannot be blank.")
     if not action_taken or not str(action_taken).strip():
@@ -109,7 +118,17 @@ def log_intervention(
     with get_connection(resolved) as conn:
         cursor = conn.cursor()
         cursor.execute(sql, (sid, code, topic_clean, action, notes_clean, status_clean, due))
-        return cursor.lastrowid
+        new_id = int(cursor.lastrowid)
+    if write_audit:
+        log_audit_event(
+            actor_username=actor_username,
+            actor_role=actor_role,
+            action="Log Intervention",
+            target=sid,
+            details=f"#{new_id} [{status_clean}] {action}",
+            db_path=resolved,
+        )
+    return new_id
 
 
 def get_intervention(
@@ -137,7 +156,7 @@ def get_intervention(
         row = cursor.fetchone()
     if not row:
         raise InterventionNotFoundError(f"Intervention with id={intervention_id} does not exist.")
-    return dict(row)
+    return row_to_dict(row, cursor)
 
 
 def filter_interventions(
@@ -146,24 +165,17 @@ def filter_interventions(
     status: Optional[str] = None,
     due_before: Optional[str] = None,
     due_after: Optional[str] = None,
+    department: Optional[str] = None,
     db_path: Optional[Union[str, Path]] = None,
+    actor: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Retrieve intervention records with composable filters using parameterized SQL.
 
     All filter parameters are optional and combined as AND conditions.
-
-    Args:
-        student_id: Filter to a specific student.
-        subject_code: Filter to a specific subject.
-        status: Filter by lifecycle status ('Open', 'In Progress', 'Resolved', 'Cancelled').
-        due_before: ISO date string — return interventions due on or before this date.
-        due_after: ISO date string — return interventions due on or after this date.
-        db_path: Optional database path override.
-
-    Returns:
-        List[Dict[str, Any]]: Matching intervention records ordered by due_date, created_at.
     """
+    if actor is not None:
+        require_permission(actor, PERM_MANAGE_INTERVENTIONS)
     if status and status not in ALLOWED_STATUSES:
         raise InterventionValidationError(
             f"Invalid status filter '{status}'. Allowed: {sorted(ALLOWED_STATUSES)}"
@@ -176,50 +188,61 @@ def filter_interventions(
     params: List[Any] = []
 
     if student_id and str(student_id).strip():
-        conditions.append("student_id = ?")
+        conditions.append("i.student_id = ?")
         params.append(str(student_id).strip())
 
     if subject_code and str(subject_code).strip():
-        conditions.append("subject_code = ?")
+        conditions.append("i.subject_code = ?")
         params.append(str(subject_code).strip().upper())
 
     if status:
-        conditions.append("status = ?")
+        conditions.append("i.status = ?")
         params.append(status.strip())
 
+    if department and str(department).strip() and str(department).strip() != "All":
+        conditions.append("LOWER(COALESCE(s.department, '')) = LOWER(?)")
+        params.append(str(department).strip())
+
     if due_before and str(due_before).strip():
-        conditions.append("due_date <= ?")
+        conditions.append("i.due_date <= ?")
         params.append(str(due_before).strip())
 
     if due_after and str(due_after).strip():
-        conditions.append("due_date >= ?")
+        conditions.append("i.due_date >= ?")
         params.append(str(due_after).strip())
 
     where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
     sql = f"""
-    SELECT * FROM interventions
+    SELECT i.*, s.department AS department
+    FROM interventions i
+    LEFT JOIN students s ON i.student_id = s.student_id
     {where_clause}
     ORDER BY
-        CASE status
+        CASE i.status
             WHEN 'Open' THEN 1
             WHEN 'In Progress' THEN 2
-            WHEN 'Resolved' THEN 3
-            WHEN 'Cancelled' THEN 4
-            ELSE 5
+            WHEN 'Completed' THEN 3
+            WHEN 'Resolved' THEN 4
+            WHEN 'Cancelled' THEN 5
+            ELSE 6
         END ASC,
-        due_date ASC NULLS LAST,
-        created_at DESC;
+        i.due_date ASC NULLS LAST,
+        i.created_at DESC;
     """
 
     with get_connection(resolved) as conn:
         cursor = conn.cursor()
         cursor.execute(sql, params)
-        return [dict(row) for row in cursor.fetchall()]
+        return rows_to_dicts(cursor)
 
 
 def update_intervention(
     intervention_id: int,
     db_path: Optional[Union[str, Path]] = None,
+    actor_username: str = "educator",
+    actor_role: str = "Teacher",
+    write_audit: bool = True,
+    actor: Optional[Dict[str, Any]] = None,
     **updates: Any,
 ) -> bool:
     """
@@ -239,7 +262,18 @@ def update_intervention(
         InterventionValidationError: If no valid update fields are provided or status is invalid.
         InterventionNotFoundError: If the intervention_id does not exist.
     """
-    ALLOWED_FIELDS = {"status", "action_taken", "notes", "subject_code", "topic", "due_date"}
+    if actor is not None:
+        require_permission(actor, PERM_MANAGE_INTERVENTIONS)
+    ALLOWED_FIELDS = {
+        "status",
+        "action_taken",
+        "notes",
+        "subject_code",
+        "topic",
+        "due_date",
+        "helped_status",
+        "follow_up_notes",
+    }
     invalid = set(updates.keys()) - ALLOWED_FIELDS
     if invalid:
         raise InterventionValidationError(
@@ -256,6 +290,14 @@ def update_intervention(
                 f"Invalid status '{st}'. Allowed: {sorted(ALLOWED_STATUSES)}"
             )
         updates["status"] = st
+
+    if "helped_status" in updates:
+        hs = str(updates["helped_status"]).strip()
+        if hs not in ALLOWED_HELPED_STATUSES:
+            raise InterventionValidationError(
+                f"Invalid helped_status '{hs}'. Allowed: {sorted(ALLOWED_HELPED_STATUSES)}"
+            )
+        updates["helped_status"] = hs
 
     resolved = get_db_path(db_path)
     init_db(resolved)
@@ -288,7 +330,17 @@ def update_intervention(
     with get_connection(resolved) as conn:
         cursor = conn.cursor()
         cursor.execute(sql, params)
-        return cursor.rowcount > 0
+        updated = cursor.rowcount > 0
+    if updated and write_audit:
+        log_audit_event(
+            actor_username=actor_username,
+            actor_role=actor_role,
+            action="Update Intervention",
+            target=f"intervention:{intervention_id}",
+            details=", ".join(f"{k}={v}" for k, v in updates.items()),
+            db_path=resolved,
+        )
+    return updated
 
 
 def delete_intervention(
@@ -333,7 +385,7 @@ def get_intervention_summary(
     with get_connection(resolved) as conn:
         cursor = conn.cursor()
         cursor.execute(sql)
-        rows = cursor.fetchall()
+        rows = rows_to_dicts(cursor)
 
     breakdown: Dict[str, int] = {s: 0 for s in ALLOWED_STATUSES}
     for row in rows:

@@ -259,12 +259,15 @@ def render_academic_attendance_tab() -> None:
             submit_attendance = st.form_submit_button("Log Attendance Session")
             if submit_attendance:
                 try:
+                    _actor = st.session_state.get("logged_in_user") or {}
                     att_id = record_attendance(
                         student_id=at_student,
                         subject_code=at_subject,
                         status=at_status,
                         session_date=str(at_date),
-                        db_path=db_path
+                        db_path=db_path,
+                        actor_username=str(_actor.get("username") or "faculty"),
+                        actor_role=str(_actor.get("role") or "Faculty"),
                     )
                     st.success(f"Attendance logged! Status: **{at_status}** for student `{at_student}` in `{at_subject}` (ID: `{att_id}`).")
                     st.cache_data.clear()
@@ -272,3 +275,78 @@ def render_academic_attendance_tab() -> None:
                     st.error(f"Error: {err}")
                 except Exception as err:
                     st.error(f"Failed to log attendance: {err}")
+
+    st.markdown("---")
+    render_batch_csv_marks_importer(db_path=db_path, key_prefix="acad_tab")
+
+
+def render_batch_csv_marks_importer(
+    db_path: Optional[Any] = None,
+    actor_username: str = "educator",
+    actor_role: str = "Teacher",
+    key_prefix: str = "csv_imp",
+) -> None:
+    """Render dry-run CSV marks upload preview, invalid-row diagnostics, and commit button."""
+    from src.csv_importer import (
+        build_marks_csv_template,
+        commit_validated_marks_rows,
+        parse_and_validate_marks_csv,
+    )
+    from src.reports import build_sanitized_summary_csv
+
+    with st.expander("📥 Batch CSV Marks Import Preview & Validation", expanded=False):
+        st.caption(
+            "Upload a marks CSV to preview valid vs. invalid rows (missing students/subjects, out-of-range scores, "
+            "or invalid dates) before committing anything to the database."
+        )
+        st.download_button(
+            "⬇ Download CSV Template",
+            data=build_marks_csv_template(),
+            file_name="marks_import_template.csv",
+            mime="text/csv",
+            key=f"{key_prefix}_tpl_dl",
+        )
+        uploaded = st.file_uploader(
+            "Upload Marks CSV",
+            type=["csv"],
+            key=f"{key_prefix}_uploader",
+        )
+        if uploaded is not None:
+            parsed = parse_and_validate_marks_csv(uploaded.getvalue(), db_path=db_path)
+            if not parsed["ok"]:
+                st.error(parsed["error"])
+                return
+
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Total Rows", parsed["total_rows"])
+            c2.metric("Valid Rows", len(parsed["valid_rows"]))
+            c3.metric("Invalid Rows", len(parsed["invalid_rows"]))
+
+            if parsed["invalid_rows"]:
+                st.warning("Flagged invalid rows (will NOT be imported):")
+                st.dataframe(pd.DataFrame(parsed["invalid_rows"]), use_container_width=True, hide_index=True)
+                err_csv = build_sanitized_summary_csv(parsed["invalid_rows"])
+                st.download_button(
+                    "⬇ Download Invalid Rows CSV",
+                    data=err_csv,
+                    file_name="marks_import_errors.csv",
+                    mime="text/csv",
+                    key=f"{key_prefix}_err_dl",
+                )
+
+            if parsed["valid_rows"]:
+                st.markdown("##### Valid Rows Preview")
+                st.dataframe(pd.DataFrame(parsed["valid_rows"]).head(25), use_container_width=True, hide_index=True)
+                if st.button(
+                    f"✅ Commit {len(parsed['valid_rows'])} Valid Rows",
+                    type="primary",
+                    key=f"{key_prefix}_commit_btn",
+                ):
+                    saved = commit_validated_marks_rows(
+                        parsed["valid_rows"],
+                        actor_username=actor_username,
+                        actor_role=actor_role,
+                        db_path=db_path,
+                    )
+                    st.success(f"Committed {saved} validated academic mark rows!")
+                    st.cache_data.clear()

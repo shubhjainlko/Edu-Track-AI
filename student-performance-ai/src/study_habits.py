@@ -17,9 +17,9 @@ if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
 try:
-    from src.db import get_connection, get_db_path, init_db
+    from src.db import get_connection, get_db_path, init_db, rows_to_dicts
 except ImportError:
-    from db import get_connection, get_db_path, init_db
+    from db import get_connection, get_db_path, init_db, rows_to_dicts
 
 
 class StudyHabitError(Exception):
@@ -154,11 +154,9 @@ def get_study_checkins(
     with get_connection(resolved) as conn:
         cursor = conn.cursor()
         cursor.execute(sql, params)
-        rows = []
-        for row in cursor.fetchall():
-            item = dict(row)
+        rows = rows_to_dicts(cursor)
+        for item in rows:
             item["completed_target"] = bool(item["completed_target"])
-            rows.append(item)
         return rows
 
 
@@ -311,3 +309,57 @@ def get_study_habit_summary(
         "total_minutes": total_minutes,
         "recent_checkins": all_checkins[:10],
     }
+
+
+def get_spaced_repetition_schedule(
+    student_id: str,
+    as_of_date: Optional[Union[str, date]] = None,
+    db_path: Optional[Union[str, Path]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Compute a `+1`, `+3`, `+7` day spaced-repetition review checklist scoped strictly
+    to `student_id`'s logged study check-ins.
+    """
+    ref_d = _parse_iso_date(as_of_date)
+    checkins = get_study_checkins(student_id=student_id, db_path=db_path)
+    if not checkins:
+        return []
+
+    by_topic: Dict[str, List[date]] = {}
+    for row in checkins:
+        topic = str(row.get("topic") or "").strip()
+        if not topic:
+            continue
+        dt = _parse_iso_date(row.get("checkin_date"))
+        by_topic.setdefault(topic, []).append(dt)
+
+    schedule: List[Dict[str, Any]] = []
+    for topic, dates in sorted(by_topic.items()):
+        sorted_dates = sorted(dates)
+        anchor = sorted_dates[0]
+        latest = sorted_dates[-1]
+        intervals: Dict[str, str] = {}
+        for offset in (1, 3, 7):
+            due_dt = anchor + timedelta(days=offset)
+            key = f"+{offset}d"
+            if any(d >= due_dt for d in sorted_dates[1:]):
+                intervals[key] = f"Reviewed ({due_dt.isoformat()})"
+            elif ref_d > due_dt:
+                intervals[key] = f"Overdue ({due_dt.isoformat()})"
+            elif ref_d == due_dt:
+                intervals[key] = f"Due Today ({due_dt.isoformat()})"
+            else:
+                intervals[key] = f"Upcoming ({due_dt.isoformat()})"
+
+        schedule.append(
+            {
+                "topic": topic,
+                "first_studied": anchor.isoformat(),
+                "last_studied": latest.isoformat(),
+                "sessions_count": len(sorted_dates),
+                "+1d": intervals["+1d"],
+                "+3d": intervals["+3d"],
+                "+7d": intervals["+7d"],
+            }
+        )
+    return schedule

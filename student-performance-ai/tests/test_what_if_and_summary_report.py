@@ -115,3 +115,147 @@ def test_sqlalchemy_dual_dialect_and_postgres_url_translation(tmp_path: Path, mo
     assert "System Health & Security" in app_src
     assert "Connected to PostgreSQL (Production)" in app_src
     assert "Connected to SQLite (Local Storage)" in app_src
+
+
+def test_cross_dialect_row_to_dict_and_cursor_compat(tmp_path: Path) -> None:
+    """Verify row_to_dict, rows_to_dicts, _CompatRow, _SQLAlchemyCompatCursor, and COALESCE translation."""
+    import sqlite3
+    from sqlalchemy import create_engine
+    from src.db import (
+        _CompatRow,
+        _SQLAlchemyCompatConnection,
+        _translate_sql_for_sa,
+        row_to_dict,
+        rows_to_dicts,
+    )
+
+    # 1. Plain dict passthrough
+    assert row_to_dict({"student_id": "STU01", "semester": 4}) == {"student_id": "STU01", "semester": 4}
+
+    # 2. _CompatRow supports indexing, key lookup, _mapping, and dict()
+    compat_row = _CompatRow(["student_id", "full_name"], ("STU01", "Aarav Sharma"))
+    assert compat_row["student_id"] == "STU01"
+    assert compat_row[1] == "Aarav Sharma"
+    assert dict(compat_row._mapping) == {"student_id": "STU01", "full_name": "Aarav Sharma"}
+    assert row_to_dict(compat_row) == {"student_id": "STU01", "full_name": "Aarav Sharma"}
+
+    # 3. Mock SQLAlchemy Row with ._mapping
+    class _FakeSARow:
+        _mapping = {"id": 7, "username": "alice"}
+
+    assert row_to_dict(_FakeSARow()) == {"id": 7, "username": "alice"}
+
+    # 4. Raw DB-API tuple rows with cursor.description
+    class _FakeTupleCursor:
+        description = [("id", None, None, None, None, None, None), ("code", None, None, None, None, None, None)]
+
+        def fetchall(self):
+            return [(1, "CS101"), (2, "MA102")]
+
+    assert rows_to_dicts(_FakeTupleCursor()) == [{"id": 1, "code": "CS101"}, {"id": 2, "code": "MA102"}]
+
+    # 5. sqlite3.Row conversion
+    lite_conn = sqlite3.connect(":memory:")
+    lite_conn.row_factory = sqlite3.Row
+    cur = lite_conn.cursor()
+    cur.execute("SELECT 42 AS num, 'ok' AS status")
+    assert rows_to_dicts(cur) == [{"num": 42, "status": "ok"}]
+    lite_conn.close()
+
+    # 6. Stateful _SQLAlchemyCompatCursor execute / fetchone / fetchall / lastrowid
+    db_file = tmp_path / "compat_cursor.db"
+    engine = create_engine(f"sqlite:///{db_file.as_posix()}", future=True)
+    with engine.begin() as sa_conn:
+        compat_conn = _SQLAlchemyCompatConnection(sa_conn, dialect="sqlite")
+        c = compat_conn.cursor()
+        c.execute("CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)")
+        c.execute("INSERT INTO items (name) VALUES (?)", ("alpha",))
+        assert c.lastrowid == 1
+        c.execute("INSERT INTO items (name) VALUES (?)", ("beta",))
+        assert c.lastrowid == 2
+        c.execute("SELECT id, name FROM items ORDER BY id ASC")
+        one = row_to_dict(c.fetchone(), c)
+        assert one == {"id": 1, "name": "alpha"}
+        # PEP 249 cursor consumption: fetchall() yields remaining unconsumed rows
+        rest = rows_to_dicts(c)
+        assert rest == [{"id": 2, "name": "beta"}]
+        c.execute("SELECT id, name FROM items ORDER BY id ASC")
+        assert rows_to_dicts(c) == [{"id": 1, "name": "alpha"}, {"id": 2, "name": "beta"}]
+
+        # Batch executemany with both tuple sequences and dict mappings
+        c.executemany("INSERT INTO items (name) VALUES (?)", [("gamma",), ("delta",)])
+        c.executemany("INSERT INTO items (name) VALUES (:name)", [{"name": "epsilon"}])
+        c.execute("SELECT id, name FROM items ORDER BY id ASC")
+        assert len(c.fetchmany(2)) == 2
+        assert len(rows_to_dicts(c)) == 3
+
+        compat_conn.commit()
+    engine.dispose()
+
+    # 7. PostgreSQL COALESCE(..., CURRENT_DATE) + literal '?' preservation + RETURNING id translation
+    pg_sql, pg_bound = _translate_sql_for_sa(
+        "INSERT INTO academic_records (student_id, topic, recorded_date) VALUES (?, 'Why?', COALESCE(?, CURRENT_DATE));",
+        ("STU01", None),
+        dialect="postgresql",
+        add_returning_id=True,
+    )
+    assert "'Why?'" in pg_sql
+    assert "CAST(:p_1 AS TEXT)" in pg_sql
+    assert "CAST(CURRENT_DATE AS TEXT)" in pg_sql
+    assert pg_sql.endswith("RETURNING id")
+    assert pg_bound == {"p_0": "STU01", "p_1": None}
+
+
+def test_rows_to_dicts_sa_results_connections_and_integrity_errors(tmp_path: Path) -> None:
+    """Verify rows_to_dicts on SQLAlchemy Result/RowMapping/connections and PG/SQLite unique errors."""
+    import sqlite3
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.exc import IntegrityError as SAIntegrityError
+    from src.db import (
+        DB_INTEGRITY_ERRORS,
+        _CompatRow,
+        _SQLAlchemyCompatConnection,
+        is_unique_constraint_error,
+        rows_to_dicts,
+    )
+
+    db_file = tmp_path / "sa_results.db"
+    engine = create_engine(f"sqlite:///{db_file.as_posix()}", future=True)
+    with engine.begin() as sa_conn:
+        sa_conn.execute(text("CREATE TABLE t (id INTEGER PRIMARY KEY, label TEXT)"))
+        sa_conn.execute(text("INSERT INTO t (label) VALUES ('x'), ('y')"))
+
+        # SQLAlchemy CursorResult directly (uses .mappings().all())
+        res1 = sa_conn.execute(text("SELECT id, label FROM t ORDER BY id"))
+        assert rows_to_dicts(res1) == [{"id": 1, "label": "x"}, {"id": 2, "label": "y"}]
+
+        # SQLAlchemy MappingResult directly
+        res2 = sa_conn.execute(text("SELECT id, label FROM t ORDER BY id")).mappings()
+        assert rows_to_dicts(res2) == [{"id": 1, "label": "x"}, {"id": 2, "label": "y"}]
+
+        # List of SQLAlchemy Row objects and RowMapping objects
+        raw_rows = sa_conn.execute(text("SELECT id, label FROM t ORDER BY id")).fetchall()
+        assert rows_to_dicts(raw_rows) == [{"id": 1, "label": "x"}, {"id": 2, "label": "y"}]
+        mapped_rows = sa_conn.execute(text("SELECT id, label FROM t ORDER BY id")).mappings().all()
+        assert rows_to_dicts(mapped_rows) == [{"id": 1, "label": "x"}, {"id": 2, "label": "y"}]
+        assert _CompatRow(["a", "b"], (1, 2)) and list(_CompatRow(["a", "b"], (1, 2))) == [1, 2]
+
+        # Passing a connection raises clear TypeError instead of crashing on conn.fetchall()
+        with pytest.raises(TypeError, match="database connection"):
+            rows_to_dicts(_SQLAlchemyCompatConnection(sa_conn, dialect="postgresql"))
+        with pytest.raises(TypeError, match="database connection"):
+            rows_to_dicts(sa_conn)
+    engine.dispose()
+
+    lite_conn = sqlite3.connect(":memory:")
+    with pytest.raises(TypeError, match="database connection"):
+        rows_to_dicts(lite_conn)
+    lite_conn.close()
+
+    # Cross-dialect IntegrityError tuple & unique-constraint text matcher
+    pg_err = SAIntegrityError("INSERT ...", {}, Exception('duplicate key value violates unique constraint "students_student_id_key"'))
+    assert isinstance(pg_err, DB_INTEGRITY_ERRORS)
+    assert is_unique_constraint_error(pg_err) is True
+    sqlite_err = sqlite3.IntegrityError("UNIQUE constraint failed: subjects.subject_code")
+    assert isinstance(sqlite_err, DB_INTEGRITY_ERRORS)
+    assert is_unique_constraint_error(sqlite_err) is True

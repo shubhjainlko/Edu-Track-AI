@@ -20,7 +20,7 @@ if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
 try:
-    from src.db import get_connection, init_db, get_student_by_id
+    from src.db import get_connection, init_db, get_student_by_id, rows_to_dicts
     from src.academic_manager import (
         calculate_attendance_summary,
         calculate_marks_summary,
@@ -28,7 +28,7 @@ try:
         ValidationError
     )
 except ImportError:
-    from db import get_connection, init_db, get_student_by_id
+    from db import get_connection, init_db, get_student_by_id, rows_to_dicts
     from academic_manager import (
         calculate_attendance_summary,
         calculate_marks_summary,
@@ -90,7 +90,7 @@ def generate_student_report(
         WHERE ar.id IS NOT NULL OR atr.id IS NOT NULL;
         """
         cursor.execute(subj_sql, (sid_clean, sid_clean))
-        subjects_active = cursor.fetchall()
+        subjects_active = rows_to_dicts(cursor)
 
     subjects_summary: Dict[str, Dict[str, Any]] = {}
     for row in subjects_active:
@@ -197,7 +197,7 @@ def generate_class_report(
             """,
             (dept_clean, sem_int)
         )
-        students = [dict(row) for row in cursor.fetchall()]
+        students = rows_to_dicts(cursor)
 
     if not students:
         return {
@@ -314,7 +314,7 @@ def generate_semester_report(
             """,
             (sem_int,)
         )
-        departments = [row["department"] for row in cursor.fetchall()]
+        departments = [row["department"] for row in rows_to_dicts(cursor)]
 
         # 2. Distinct subjects for this semester
         cursor.execute(
@@ -326,7 +326,7 @@ def generate_semester_report(
             """,
             (sem_int,)
         )
-        subjects = [dict(row) for row in cursor.fetchall()]
+        subjects = rows_to_dicts(cursor)
 
     department_breakdown: List[Dict[str, Any]] = []
     total_students_cohort = 0

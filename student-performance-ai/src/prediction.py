@@ -10,7 +10,7 @@ Responsible for:
 import sys
 import logging
 from pathlib import Path
-from typing import Any, Optional, Union, Dict, List
+from typing import Any, Optional, Union, Dict, List, Tuple
 import numpy as np
 import pandas as pd
 import joblib
@@ -54,6 +54,119 @@ DECISION_SUPPORT_NOTE = (
     "designed to empower educators and students in diagnosing academic challenges and planning "
     "targeted interventions. They must never be interpreted as punitive or final automated evaluations."
 )
+
+# Expected feature bounds derived from training distributions
+DEFAULT_FEATURE_BOUNDS: Dict[str, Tuple[float, float]] = {
+    "attendance_pct": (0.0, 100.0),
+    "study_hours_per_week": (0.0, 60.0),
+    "assignment_avg": (0.0, 100.0),
+    "quiz_avg": (0.0, 100.0),
+    "historical_score": (0.0, 100.0),
+    "semester": (1.0, 12.0),
+}
+_CORE_SIGNAL_FEATURES: Tuple[str, ...] = (
+    "attendance_pct",
+    "study_hours_per_week",
+    "assignment_avg",
+    "quiz_avg",
+    "historical_score",
+)
+
+
+def _extract_raw_profile_dict(student_profile: Union[Dict[str, Any], pd.DataFrame, pd.Series]) -> Dict[str, Any]:
+    """Extract a flat dict of raw incoming feature values before imputation/clipping."""
+    if isinstance(student_profile, pd.DataFrame):
+        if student_profile.empty:
+            return {}
+        return dict(student_profile.iloc[0].to_dict())
+    if isinstance(student_profile, pd.Series):
+        return dict(student_profile.to_dict())
+    if isinstance(student_profile, dict):
+        return dict(student_profile)
+    if hasattr(student_profile, "__getitem__"):
+        try:
+            return dict(student_profile)
+        except Exception:
+            return {}
+    return {}
+
+
+def evaluate_feature_bounds(
+    student_profile: Union[Dict[str, Any], pd.DataFrame, pd.Series],
+    artifact: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Compare incoming student metrics against expected training ranges (or artifact metadata)
+    and detect sparse inputs so the UI can surface confidence warnings.
+    """
+    raw = _extract_raw_profile_dict(student_profile)
+    bounds: Dict[str, Tuple[float, float]] = dict(DEFAULT_FEATURE_BOUNDS)
+    if isinstance(artifact, dict):
+        custom_bounds = artifact.get("feature_bounds") or artifact.get("feature_ranges")
+        if isinstance(custom_bounds, dict):
+            for k, v in custom_bounds.items():
+                if isinstance(v, (list, tuple)) and len(v) == 2:
+                    try:
+                        bounds[str(k)] = (float(v[0]), float(v[1]))
+                    except (TypeError, ValueError):
+                        pass
+
+    out_of_bounds: List[Dict[str, Any]] = []
+    for feat, (lo, hi) in bounds.items():
+        if feat not in raw or raw[feat] is None:
+            continue
+        val = raw[feat]
+        if isinstance(val, float) and np.isnan(val):
+            continue
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            continue
+        if num < lo or num > hi:
+            out_of_bounds.append(
+                {
+                    "feature": feat,
+                    "value": num,
+                    "expected_min": lo,
+                    "expected_max": hi,
+                    "reason": f"{feat}={num} is outside expected range [{lo}, {hi}]",
+                }
+            )
+
+    missing_features = [
+        feat
+        for feat in _CORE_SIGNAL_FEATURES
+        if feat not in raw
+        or raw[feat] is None
+        or (isinstance(raw[feat], float) and np.isnan(raw[feat]))
+    ]
+
+    notes: List[str] = []
+    if out_of_bounds:
+        flagged = ", ".join(item["feature"] for item in out_of_bounds)
+        notes.append(f"Extreme/out-of-range inputs detected ({flagged}); prediction values were clipped to safe bounds.")
+    if len(missing_features) >= 3:
+        notes.append(f"Sparse profile ({len(missing_features)}/{len(_CORE_SIGNAL_FEATURES)} core signals missing; defaults applied).")
+
+    if out_of_bounds and len(missing_features) >= 3:
+        confidence_level = "Low"
+    elif out_of_bounds or len(missing_features) >= 3:
+        confidence_level = "Moderate"
+    else:
+        confidence_level = "High"
+
+    confidence_note = (
+        " ".join(notes)
+        if notes
+        else "All provided academic metrics fall within expected training bounds."
+    )
+
+    return {
+        "out_of_bounds_features": out_of_bounds,
+        "missing_features": missing_features,
+        "confidence_level": confidence_level,
+        "confidence_note": confidence_note,
+    }
 
 
 def load_artifact(path: Union[str, Path]) -> Optional[Any]:
@@ -229,6 +342,7 @@ def predict_marks(
         Dict[str, Any]: Predicted marks, status, model name, and explanation message.
     """
     artifact = marks_artifact if marks_artifact else load_marks_model(models_dir)
+    bounds_info = evaluate_feature_bounds(student_profile, artifact=artifact)
     df_feat = _prepare_student_df(student_profile)
 
     if artifact is not None and "pipeline" in artifact:
@@ -244,6 +358,10 @@ def predict_marks(
                 "is_fallback": False,
                 "model_name": model_name,
                 "message": f"Final marks forecast computed using trained {model_name}.",
+                "confidence_level": bounds_info["confidence_level"],
+                "confidence_note": bounds_info["confidence_note"],
+                "out_of_bounds_features": bounds_info["out_of_bounds_features"],
+                "missing_features": bounds_info["missing_features"],
                 "decision_support_note": DECISION_SUPPORT_NOTE
             }
         except Exception as err:
@@ -264,6 +382,10 @@ def predict_marks(
         "is_fallback": True,
         "model_name": "Weighted Academic Heuristic",
         "message": "Marks regression artifact not yet trained. Prediction generated via weighted academic heuristic.",
+        "confidence_level": bounds_info["confidence_level"],
+        "confidence_note": bounds_info["confidence_note"],
+        "out_of_bounds_features": bounds_info["out_of_bounds_features"],
+        "missing_features": bounds_info["missing_features"],
         "decision_support_note": DECISION_SUPPORT_NOTE
     }
 
@@ -287,6 +409,7 @@ def predict_risk(
         Dict[str, Any]: Risk tier, class probabilities, status, and explanation message.
     """
     artifact = risk_artifact if risk_artifact else load_risk_model(models_dir)
+    bounds_info = evaluate_feature_bounds(student_profile, artifact=artifact)
     df_feat = _prepare_student_df(student_profile)
 
     if artifact is not None and "pipeline" in artifact:
@@ -313,6 +436,10 @@ def predict_risk(
                 "is_fallback": False,
                 "model_name": model_name,
                 "message": f"Academic risk tier classified using trained {model_name}.",
+                "confidence_level": bounds_info["confidence_level"],
+                "confidence_note": bounds_info["confidence_note"],
+                "out_of_bounds_features": bounds_info["out_of_bounds_features"],
+                "missing_features": bounds_info["missing_features"],
                 "decision_support_note": DECISION_SUPPORT_NOTE
             }
         except Exception as err:
@@ -339,6 +466,10 @@ def predict_risk(
         "is_fallback": True,
         "model_name": "Diagnostic Decision Rules",
         "message": "Risk classification artifact not yet trained. Tier evaluated via diagnostic decision rules.",
+        "confidence_level": bounds_info["confidence_level"],
+        "confidence_note": bounds_info["confidence_note"],
+        "out_of_bounds_features": bounds_info["out_of_bounds_features"],
+        "missing_features": bounds_info["missing_features"],
         "decision_support_note": DECISION_SUPPORT_NOTE
     }
 
@@ -362,6 +493,7 @@ def predict_cluster(
         Dict[str, Any]: Cluster assignment, archetype name, profile statistics, and explanation message.
     """
     artifact = cluster_artifact if cluster_artifact else load_cluster_model(models_dir)
+    bounds_info = evaluate_feature_bounds(student_profile, artifact=artifact)
     df_feat = _prepare_student_df(student_profile)
 
     # Resolve final exam score column needed by clustering
@@ -405,6 +537,10 @@ def predict_cluster(
                 "status": "success",
                 "is_fallback": False,
                 "message": f"Student assigned to Cluster {cluster_id}: {archetype_name}.",
+                "confidence_level": bounds_info["confidence_level"],
+                "confidence_note": bounds_info["confidence_note"],
+                "out_of_bounds_features": bounds_info["out_of_bounds_features"],
+                "missing_features": bounds_info["missing_features"],
                 "decision_support_note": DECISION_SUPPORT_NOTE
             }
         except Exception as err:
@@ -435,6 +571,10 @@ def predict_cluster(
         "status": "fallback",
         "is_fallback": True,
         "message": f"Clustering artifact not yet trained. Student assigned to estimated archetype: {arch_name}.",
+        "confidence_level": bounds_info["confidence_level"],
+        "confidence_note": bounds_info["confidence_note"],
+        "out_of_bounds_features": bounds_info["out_of_bounds_features"],
+        "missing_features": bounds_info["missing_features"],
         "decision_support_note": DECISION_SUPPORT_NOTE
     }
 
@@ -508,6 +648,10 @@ def predict_student_profile(
         "risk_probabilities": risk_res["probabilities"],
         "cluster_id": cluster_res["cluster_id"],
         "archetype_name": cluster_res["archetype_name"],
+        "confidence_level": marks_res["confidence_level"],
+        "confidence_note": marks_res["confidence_note"],
+        "out_of_bounds_features": marks_res["out_of_bounds_features"],
+        "missing_features": marks_res["missing_features"],
         "marks_result": marks_res,
         "risk_result": risk_res,
         "cluster_result": cluster_res,
@@ -554,3 +698,235 @@ def predict_batch(
     res_df["archetype_name"] = archetype_list
 
     return res_df
+
+
+_EXPLAIN_LABELS: Dict[str, str] = {
+    "attendance_pct": "Attendance Rate",
+    "assignment_avg": "Assignment Average",
+    "quiz_avg": "Quiz Average",
+    "historical_score": "Prior / Historical Score",
+    "study_hours_per_week": "Weekly Study Hours",
+    "past_failures": "Prior Course Backlogs",
+}
+
+_BASELINE_MEDIANS: Dict[str, float] = {
+    "attendance_pct": 80.0,
+    "assignment_avg": 70.0,
+    "quiz_avg": 70.0,
+    "historical_score": 70.0,
+    "study_hours_per_week": 10.0,
+    "past_failures": 0.0,
+}
+
+
+def explain_risk_prediction(
+    student_profile: Union[Dict[str, Any], pd.DataFrame, pd.Series],
+    model_or_pipeline: Optional[Any] = None,
+    models_dir: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """
+    Compute the Top 3 reasons driving a student's risk score using SHAP (when available
+    and supported) or deterministic perturbation / feature-contribution analysis.
+    """
+    raw = _extract_raw_profile_dict(student_profile)
+    risk_res = predict_risk(student_profile, models_dir=models_dir)
+    pipeline = model_or_pipeline
+    if pipeline is None:
+        art = load_risk_model(models_dir)
+        pipeline = art.get("pipeline") if isinstance(art, dict) else None
+
+    df_feat = _prepare_student_df(student_profile)
+    contributions: List[Dict[str, Any]] = []
+    method = "perturbation"
+
+    # Attempt SHAP if installed and pipeline exposes named_steps
+    try:
+        import shap  # type: ignore
+
+        if pipeline is not None and hasattr(pipeline, "named_steps"):
+            pre = pipeline.named_steps.get("preprocessor")
+            clf = pipeline.named_steps.get("classifier") or pipeline.named_steps.get("model")
+            if pre is not None and clf is not None:
+                X_trans = pre.transform(df_feat)
+                explainer = shap.TreeExplainer(clf)
+                shap_vals = explainer.shap_values(X_trans)
+                arr = np.asarray(shap_vals[0] if isinstance(shap_vals, list) else shap_vals).ravel()
+                feat_names = list(pre.get_feature_names_out()) if hasattr(pre, "get_feature_names_out") else []
+                for fname, sval in zip(feat_names, arr):
+                    base_col = str(fname).split("__")[-1]
+                    if base_col in _EXPLAIN_LABELS:
+                        val = float(df_feat[base_col].iloc[0]) if base_col in df_feat.columns else 0.0
+                        direction = "increasing_risk" if float(sval) > 0 else "decreasing_risk"
+                        contributions.append(
+                            {
+                                "feature": base_col,
+                                "label": _EXPLAIN_LABELS[base_col],
+                                "value": round(val, 2),
+                                "impact": round(abs(float(sval)), 4),
+                                "direction": direction,
+                                "explanation": (
+                                    f"{_EXPLAIN_LABELS[base_col]} ({val:.1f}) is "
+                                    f"{'adding upward pressure on' if direction == 'increasing_risk' else 'helping reduce'} risk."
+                                ),
+                            }
+                        )
+                if contributions:
+                    method = "shap"
+    except Exception:
+        contributions = []
+
+    # Perturbation / baseline-delta fallback
+    if not contributions:
+        for feat, label in _EXPLAIN_LABELS.items():
+            if feat not in df_feat.columns:
+                continue
+            val = float(df_feat[feat].iloc[0])
+            base = _BASELINE_MEDIANS[feat]
+            if feat == "past_failures":
+                signed_risk = (val - base) * 0.25
+            elif feat == "attendance_pct":
+                signed_risk = (base - val) / 25.0
+            elif feat == "study_hours_per_week":
+                signed_risk = (base - val) / 8.0
+            else:
+                signed_risk = (base - val) / 20.0
+
+            direction = "increasing_risk" if signed_risk > 0.02 else "decreasing_risk"
+            unit = "%" if feat in ("attendance_pct", "assignment_avg", "quiz_avg", "historical_score") else ""
+            if direction == "increasing_risk":
+                msg = f"{label} is {val:.1f}{unit} (below target {base:.0f}{unit}), signaling a focus area."
+            else:
+                msg = f"{label} is {val:.1f}{unit}, supporting stronger academic stability."
+            contributions.append(
+                {
+                    "feature": feat,
+                    "label": label,
+                    "value": round(val, 2),
+                    "impact": round(abs(signed_risk), 4),
+                    "direction": direction,
+                    "explanation": msg,
+                }
+            )
+
+    contributions.sort(key=lambda x: x["impact"], reverse=True)
+    return {
+        "student_id": raw.get("student_id"),
+        "risk_tier": risk_res.get("risk_tier", "Medium Risk"),
+        "top_reasons": contributions[:3],
+        "method": method,
+        "decision_support_note": DECISION_SUPPORT_NOTE,
+    }
+
+
+def _normalize_risk_label(label: str) -> str:
+    low = str(label or "").strip().lower()
+    if "high" in low:
+        return "High"
+    if "med" in low or "mod" in low:
+        return "Medium"
+    if "low" in low:
+        return "Low"
+    raise ValueError(f"Invalid risk label '{label}'. Must be Low, Medium, or High.")
+
+
+def record_risk_feedback(
+    student_id: str,
+    original_risk_label: str,
+    reviewed_risk_label: str,
+    action_type: str,
+    reviewer_username: str,
+    reviewer_role: str,
+    reason_notes: str = "",
+    db_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """
+    Record an educator/admin confirmation or override of a student's ML risk label
+    in `risk_feedback` and `audit_logs`.
+    """
+    role_clean = str(reviewer_role or "").strip()
+    if role_clean not in ("Admin", "Teacher", "Faculty"):
+        raise PermissionError("Only Admin or Teacher/Faculty roles may confirm or override risk flags.")
+
+    sid = str(student_id or "").strip()
+    if not sid:
+        raise ValueError("student_id is required.")
+
+    act = str(action_type or "").strip().lower()
+    if act not in ("confirm", "override"):
+        raise ValueError("action_type must be 'confirm' or 'override'.")
+
+    orig = _normalize_risk_label(original_risk_label)
+    rev = _normalize_risk_label(reviewed_risk_label)
+
+    try:
+        from src.db import get_connection, init_db, log_audit_event
+    except ImportError:
+        from db import get_connection, init_db, log_audit_event
+
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO risk_feedback (
+                student_id, original_risk_label, reviewed_risk_label,
+                action_type, reviewer_username, reviewer_role, reason_notes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (sid, orig, rev, act, str(reviewer_username or "faculty"), role_clean, str(reason_notes or "")[:400]),
+        )
+
+    log_audit_event(
+        actor_username=str(reviewer_username or "faculty"),
+        actor_role=role_clean,
+        action=f"Risk {act.capitalize()}",
+        target=sid,
+        details=f"{orig} -> {rev} | {str(reason_notes or '')[:120]}",
+        db_path=db_path,
+    )
+    return {
+        "ok": True,
+        "student_id": sid,
+        "original_risk_label": orig,
+        "reviewed_risk_label": rev,
+        "action_type": act,
+        "reviewer_username": reviewer_username,
+        "reviewer_role": role_clean,
+    }
+
+
+def list_risk_feedback(
+    student_id: Optional[str] = None,
+    limit: int = 100,
+    db_path: Optional[Union[str, Path]] = None,
+) -> List[Dict[str, Any]]:
+    """Return human-in-the-loop risk confirmations and overrides newest-first."""
+    try:
+        from src.db import get_connection, init_db, rows_to_dicts
+    except ImportError:
+        from db import get_connection, init_db, rows_to_dicts
+
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        cur = conn.cursor()
+        if student_id:
+            cur.execute(
+                "SELECT * FROM risk_feedback WHERE student_id = ? ORDER BY id DESC LIMIT ?",
+                (str(student_id).strip(), max(1, int(limit))),
+            )
+        else:
+            cur.execute(
+                "SELECT * FROM risk_feedback ORDER BY id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            )
+        return rows_to_dicts(cur)
+
+
+def export_feedback_dataset(db_path: Optional[Union[str, Path]] = None) -> pd.DataFrame:
+    """Export confirmed/overridden risk feedback rows as a DataFrame for model retraining."""
+    rows = list_risk_feedback(limit=5000, db_path=db_path)
+    return pd.DataFrame(rows) if rows else pd.DataFrame(
+        columns=[
+            "id", "student_id", "original_risk_label", "reviewed_risk_label",
+            "action_type", "reviewer_username", "reviewer_role", "reason_notes", "created_at",
+        ]
+    )

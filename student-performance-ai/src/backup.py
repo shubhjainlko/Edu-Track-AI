@@ -98,6 +98,53 @@ def list_db_backups(backup_dir: Union[str, Path] = "dataset/backups") -> List[Di
     return results
 
 
+def verify_sqlite_backup(backup_path: Union[str, Path]) -> Dict[str, Any]:
+    """
+    Verify SQLite backup integrity (`PRAGMA integrity_check`) and core table presence/counts.
+    """
+    target = Path(backup_path)
+    if not target.exists():
+        return {"ok": False, "integrity": "missing_file", "tables": [], "row_counts": {}}
+
+    conn = sqlite3.connect(str(target))
+    try:
+        integrity_row = conn.execute("PRAGMA integrity_check;").fetchone()
+        integrity_val = str(integrity_row[0]) if integrity_row else "unknown"
+        tables = [
+            str(r[0])
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").fetchall()
+        ]
+        core_tables = ("students", "users", "academic_records", "attendance_records", "audit_logs")
+        row_counts: Dict[str, int] = {}
+        for tbl in core_tables:
+            if tbl in tables:
+                cnt_row = conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()
+                row_counts[tbl] = int(cnt_row[0]) if cnt_row else 0
+        ok = integrity_val.lower() == "ok" and all(t in tables for t in ("students", "users"))
+        return {
+            "ok": ok,
+            "integrity": integrity_val,
+            "tables": tables,
+            "row_counts": row_counts,
+        }
+    finally:
+        conn.close()
+
+
+def verify_postgres_recovery_readiness(db_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
+    """
+    Verify database connectivity and core table readiness without exposing credentials.
+    """
+    from src.db import get_system_health_summary
+
+    summary = get_system_health_summary(db_path=db_path)
+    return {
+        "ok": bool(summary.get("connected")),
+        "backend": summary.get("backend"),
+        "table_counts": summary.get("table_counts", {}),
+    }
+
+
 def restore_db_backup(
     backup_path: Union[str, Path],
     target_db_path: Optional[Union[str, Path]] = None,

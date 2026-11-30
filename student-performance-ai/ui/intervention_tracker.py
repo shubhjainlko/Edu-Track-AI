@@ -18,6 +18,7 @@ from src.interventions import (
     delete_intervention,
     get_intervention_summary,
     ALLOWED_STATUSES,
+    ALLOWED_HELPED_STATUSES,
     InterventionValidationError,
     InterventionNotFoundError,
 )
@@ -26,6 +27,7 @@ from src.student_manager import get_all_students
 _STATUS_EMOJI = {
     "Open": "🔵",
     "In Progress": "🟡",
+    "Completed": "✅",
     "Resolved": "🟢",
     "Cancelled": "⚫",
 }
@@ -58,22 +60,42 @@ def _render_status_update_card(record: Dict[str, Any], db_path: Optional[Union[s
 
         st.caption(f"Created: {record.get('created_at', '')[:10]}  •  Updated: {record.get('updated_at', '')[:10]}")
 
-        # Instant status update — only this fragment reruns on submit
-        new_status = st.selectbox(
-            "Update Status",
-            list(ALLOWED_STATUSES),
-            index=list(ALLOWED_STATUSES).index(record["status"])
-            if record["status"] in ALLOWED_STATUSES else 0,
-            key=f"status_sel_{record['id']}",
-            label_visibility="collapsed",
+        # Instant status & effectiveness update — only this fragment reruns on submit
+        helped_opts = ["Pending", "Helped", "Partially Helped", "Did Not Help"]
+        cur_helped = str(record.get("helped_status") or "Pending")
+        u1, u2 = st.columns(2)
+        with u1:
+            new_status = st.selectbox(
+                "Update Status",
+                list(ALLOWED_STATUSES),
+                index=list(ALLOWED_STATUSES).index(record["status"])
+                if record["status"] in ALLOWED_STATUSES else 0,
+                key=f"status_sel_{record['id']}",
+            )
+        with u2:
+            new_helped = st.selectbox(
+                "Did This Intervention Help?",
+                helped_opts,
+                index=helped_opts.index(cur_helped) if cur_helped in helped_opts else 0,
+                key=f"helped_sel_{record['id']}",
+            )
+        follow_notes = st.text_input(
+            "Follow-up / Effectiveness Notes",
+            value=str(record.get("follow_up_notes") or ""),
+            key=f"follow_notes_{record['id']}",
         )
         upd_col, del_col = st.columns([3, 1])
         with upd_col:
-            if st.button("💾 Save Status", key=f"upd_{record['id']}", use_container_width=True):
+            if st.button("💾 Save Status & Outcome", key=f"upd_{record['id']}", use_container_width=True):
                 try:
-                    update_intervention(record["id"], db_path=db_path, status=new_status)
-                    st.success(f"Status updated → **{new_status}**", icon="✅")
-                    # Refresh fragment state without full page rerun
+                    update_intervention(
+                        record["id"],
+                        db_path=db_path,
+                        status=new_status,
+                        helped_status=new_helped,
+                        follow_up_notes=follow_notes,
+                    )
+                    st.success(f"Updated → **{new_status}** | Outcome: **{new_helped}**", icon="✅")
                     st.rerun(scope="fragment")
                 except (InterventionNotFoundError, InterventionValidationError) as e:
                     st.error(str(e))
@@ -92,6 +114,12 @@ def render_intervention_tracker_view(
     Render the full Intervention Tracker panel.
     Accessible to Admin and Teacher roles only.
     """
+    from src.security.rbac import PERM_MANAGE_INTERVENTIONS, has_permission
+
+    if not has_permission(user_role, PERM_MANAGE_INTERVENTIONS):
+        st.error("Access denied: Intervention Tracker is restricted to Admin and Faculty/Teacher roles.")
+        return
+
     st.subheader("🛠️ Intervention Tracker — Educator Action Log")
     st.caption(
         "💡 **Decision-Support Guidance:** Log structured academic interventions to track "
@@ -101,12 +129,13 @@ def render_intervention_tracker_view(
 
     summary = get_intervention_summary(db_path=db_path)
     s = summary["by_status"]
-    k1, k2, k3, k4, k5 = st.columns(5)
+    k1, k2, k3, k4, k5, k6 = st.columns(6)
     k1.metric("Total Logged", summary["total"])
     k2.metric("🔵 Open", s.get("Open", 0))
     k3.metric("🟡 In Progress", s.get("In Progress", 0))
-    k4.metric("🟢 Resolved", s.get("Resolved", 0))
-    k5.metric("⚫ Cancelled", s.get("Cancelled", 0))
+    k4.metric("✅ Completed", s.get("Completed", 0))
+    k5.metric("🟢 Resolved", s.get("Resolved", 0))
+    k6.metric("⚫ Cancelled", s.get("Cancelled", 0))
 
     st.markdown("---")
 

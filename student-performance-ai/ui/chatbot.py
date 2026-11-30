@@ -113,13 +113,14 @@ def render_role_chatbot(
                 with p_cols[idx]:
                     if st.button(sp, key=f"starter_{widget_id}_{idx}", use_container_width=True):
                         history = st.session_state[history_key]
-                        eff_ctx, yt_items = _augment_with_youtube(sp, context_summary, enable_youtube_resources)
-                        result = generate_assistant_reply(
-                            prompt=sp,
-                            system_instruction=system_instruction,
-                            history=history,
-                            context_summary=eff_ctx,
-                        )
+                        with st.spinner("Thinking..."):
+                            eff_ctx, yt_items = _augment_with_youtube(sp, context_summary, enable_youtube_resources)
+                            result = generate_assistant_reply(
+                                prompt=sp,
+                                system_instruction=system_instruction,
+                                history=history,
+                                context_summary=eff_ctx,
+                            )
                         history.append({"role": "user", "content": sp})
                         history.append({"role": "assistant", "content": _format_reply_with_youtube(result["text"], yt_items)})
                         st.session_state[history_key] = history
@@ -136,13 +137,14 @@ def render_role_chatbot(
         )
         if user_msg:
             history = st.session_state[history_key]
-            eff_ctx, yt_items = _augment_with_youtube(user_msg, context_summary, enable_youtube_resources)
-            result = generate_assistant_reply(
-                prompt=user_msg,
-                system_instruction=system_instruction,
-                history=history,
-                context_summary=eff_ctx,
-            )
+            with st.spinner("Thinking..."):
+                eff_ctx, yt_items = _augment_with_youtube(user_msg, context_summary, enable_youtube_resources)
+                result = generate_assistant_reply(
+                    prompt=user_msg,
+                    system_instruction=system_instruction,
+                    history=history,
+                    context_summary=eff_ctx,
+                )
             history.append({"role": "user", "content": user_msg})
             history.append({"role": "assistant", "content": _format_reply_with_youtube(result["text"], yt_items)})
             st.session_state[history_key] = history

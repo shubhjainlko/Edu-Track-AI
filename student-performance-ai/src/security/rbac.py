@@ -11,6 +11,8 @@ from typing import Any, Dict, List, Optional, Set
 ROLE_ADMIN = "Admin"
 ROLE_TEACHER = "Teacher"
 ROLE_STUDENT = "Student"
+ROLE_PARENT = "Parent"
+ROLE_GUARDIAN = "Guardian"
 
 PERM_SYSTEM_ADMIN = "system_admin"
 PERM_MANAGE_USERS = "manage_users"
@@ -52,6 +54,14 @@ ROLE_PERMISSIONS: Dict[str, Set[str]] = {
         PERM_MANAGE_INTERVENTIONS,
     },
     ROLE_STUDENT: {
+        PERM_VIEW_OWN_REPORT,
+        PERM_VIEW_OWN_DIAGNOSTICS,
+    },
+    ROLE_PARENT: {
+        PERM_VIEW_OWN_REPORT,
+        PERM_VIEW_OWN_DIAGNOSTICS,
+    },
+    ROLE_GUARDIAN: {
         PERM_VIEW_OWN_REPORT,
         PERM_VIEW_OWN_DIAGNOSTICS,
     },
@@ -99,6 +109,13 @@ def can_access_student_data(actor: Optional[Dict[str, Any]], target_student_id: 
         own_id = str(actor.get("student_id") or "").strip().upper()
         target_clean = str(target_student_id).strip().upper()
         return bool(own_id and own_id == target_clean)
+    if role in (ROLE_PARENT, ROLE_GUARDIAN):
+        linked = {
+            str(s).strip().upper()
+            for s in ([actor.get("student_id")] + list(actor.get("linked_student_ids") or []))
+            if s and str(s).strip()
+        }
+        return str(target_student_id).strip().upper() in linked
     return False
 
 
@@ -128,4 +145,67 @@ def filter_authorized_students(
             r for r in records
             if str(r.get("student_id", "")).strip().upper() == own_id
         ]
+    if role in (ROLE_PARENT, ROLE_GUARDIAN):
+        linked = {
+            str(s).strip().upper()
+            for s in ([actor.get("student_id")] + list(actor.get("linked_student_ids") or []))
+            if s and str(s).strip()
+        }
+        if not linked:
+            return []
+        return [r for r in records if str(r.get("student_id", "")).strip().upper() in linked]
+    return []
+
+
+def require_admin_role(actor: Optional[Dict[str, Any]]) -> None:
+    """Strictly require Admin role server-side; raises PermissionDeniedError otherwise."""
+    if not isinstance(actor, dict) or str(actor.get("role", "")).strip() != ROLE_ADMIN:
+        raise PermissionDeniedError("Admin privileges are required for this operation.")
+
+
+def filter_rows_by_rls(
+    actor: Optional[Dict[str, Any]],
+    rows: List[Dict[str, Any]],
+    student_id_key: str = "student_id",
+    section_key: str = "section",
+    subject_key: str = "subject_code",
+) -> List[Dict[str, Any]]:
+    """
+    Enforce Row-Level Security (RLS) across cohort, marks, attendance, and export rows:
+      - Admin: full access to all rows.
+      - Teacher/Faculty: scoped to `actor['assigned_sections']` / `actor['assigned_subjects']`
+        when configured, or full cohort if unassigned.
+      - Student: strictly limited to rows matching `actor['student_id']`.
+      - Unauthenticated/other: empty list (default-deny).
+    """
+    if not isinstance(actor, dict) or not rows:
+        return []
+
+    role = str(actor.get("role", "")).strip()
+    if role == ROLE_ADMIN:
+        return list(rows)
+
+    if role == ROLE_STUDENT:
+        own_id = str(actor.get("student_id") or "").strip().upper()
+        if not own_id:
+            return []
+        return [
+            r for r in rows
+            if str(r.get(student_id_key, "")).strip().upper() == own_id
+        ]
+
+    if role == ROLE_TEACHER:
+        sec_scope = {str(s).strip().upper() for s in (actor.get("assigned_sections") or []) if str(s).strip()}
+        sub_scope = {str(s).strip().upper() for s in (actor.get("assigned_subjects") or []) if str(s).strip()}
+        if not sec_scope and not sub_scope:
+            return list(rows)
+        filtered: List[Dict[str, Any]] = []
+        for r in rows:
+            if sec_scope and str(r.get(section_key, "")).strip().upper() not in sec_scope:
+                continue
+            if sub_scope and str(r.get(subject_key, "")).strip().upper() not in sub_scope:
+                continue
+            filtered.append(r)
+        return filtered
+
     return []

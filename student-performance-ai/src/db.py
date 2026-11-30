@@ -9,13 +9,42 @@ and schema initialization.
 import os
 import re
 import sqlite3
+from collections.abc import Iterable, Mapping, Sequence as ABCSequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Type, Union
 from urllib.parse import urlparse
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "dataset" / "edutrack.db"
 _ENGINE_CACHE: Dict[str, Any] = {}
+_INITIALIZED_PG_URLS: set[str] = set()
+
+
+def get_integrity_error_types() -> Tuple[Type[BaseException], ...]:
+    """Return tuple of DB IntegrityError exception classes across SQLite, SQLAlchemy, and psycopg2."""
+    err_types: List[Type[BaseException]] = [sqlite3.IntegrityError]
+    try:
+        from sqlalchemy.exc import IntegrityError as SAIntegrityError
+
+        err_types.append(SAIntegrityError)
+    except ImportError:
+        pass
+    try:
+        import psycopg2
+
+        err_types.append(psycopg2.IntegrityError)
+    except ImportError:
+        pass
+    return tuple(err_types)
+
+
+DB_INTEGRITY_ERRORS: Tuple[Type[BaseException], ...] = get_integrity_error_types()
+
+
+def is_unique_constraint_error(err: BaseException) -> bool:
+    """Return True if an IntegrityError indicates a unique constraint / duplicate key violation on SQLite or PostgreSQL."""
+    msg = str(err or "").lower()
+    return any(tok in msg for tok in ("unique", "duplicate key", "already exists"))
 
 
 def _is_default_target(custom_path: Optional[Union[str, Path]]) -> bool:
@@ -97,6 +126,17 @@ def resolve_database_config(custom_path: Optional[Union[str, Path]] = None) -> D
     }
 
 
+def get_pool_config() -> Dict[str, Any]:
+    """Return SQLAlchemy connection pool settings from environment variables."""
+    return {
+        "pool_pre_ping": True,
+        "pool_size": max(1, int(os.getenv("DB_POOL_SIZE", "5"))),
+        "max_overflow": max(0, int(os.getenv("DB_MAX_OVERFLOW", "10"))),
+        "pool_timeout": max(5, int(os.getenv("DB_POOL_TIMEOUT", "30"))),
+        "pool_recycle": max(60, int(os.getenv("DB_POOL_RECYCLE", "1800"))),
+    }
+
+
 def get_sqlalchemy_engine(custom_path: Optional[Union[str, Path]] = None) -> Any:
     """Return a cached SQLAlchemy Engine for PostgreSQL (`DATABASE_URL`) or SQLite fallback."""
     from sqlalchemy import create_engine
@@ -106,9 +146,15 @@ def get_sqlalchemy_engine(custom_path: Optional[Union[str, Path]] = None) -> Any
     cached = _ENGINE_CACHE.get(sa_url)
     if cached is not None:
         return cached
-    kwargs: Dict[str, Any] = {"future": True, "pool_pre_ping": True}
+    pool_cfg = get_pool_config()
+    kwargs: Dict[str, Any] = {"future": True, "pool_pre_ping": pool_cfg["pool_pre_ping"]}
     if cfg["backend"] == "sqlite":
         kwargs["connect_args"] = {"check_same_thread": False}
+    else:
+        kwargs["pool_size"] = pool_cfg["pool_size"]
+        kwargs["max_overflow"] = pool_cfg["max_overflow"]
+        kwargs["pool_timeout"] = pool_cfg["pool_timeout"]
+        kwargs["pool_recycle"] = pool_cfg["pool_recycle"]
     engine = create_engine(sa_url, **kwargs)
     _ENGINE_CACHE[sa_url] = engine
     return engine
@@ -120,35 +166,144 @@ def get_database_backend(custom_path: Optional[Union[str, Path]] = None) -> str:
 
 
 class _CompatRow:
-    """Row wrapper supporting both mapping (`row['col']`) and sequence (`row[0]`) access."""
+    """Row wrapper supporting mapping access (`row['col']`), index access (`row[0]`), `_mapping`, and `dict(row)`."""
 
     def __init__(self, keys: Sequence[str], values: Sequence[Any]) -> None:
         self._keys = list(keys)
         self._values = list(values)
-        self._map = dict(zip(self._keys, self._values))
+        self._mapping = dict(zip(self._keys, self._values))
 
     def __getitem__(self, item: Union[str, int]) -> Any:
         if isinstance(item, int):
             return self._values[item]
-        return self._map[item]
+        return self._mapping[item]
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._mapping.get(key, default)
 
     def keys(self) -> List[str]:
         return list(self._keys)
 
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._keys)
+    def values(self) -> List[Any]:
+        return list(self._values)
+
+    def items(self) -> List[Tuple[str, Any]]:
+        return list(zip(self._keys, self._values))
+
+    def to_dict(self) -> Dict[str, Any]:
+        return dict(self._mapping)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._mapping
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self._values)
 
     def __len__(self) -> int:
         return len(self._values)
+
+    def __repr__(self) -> str:
+        return f"_CompatRow({self._mapping!r})"
+
+
+def row_to_dict(row: Any, cursor: Optional[Any] = None) -> Dict[str, Any]:
+    """
+    Safely convert any database row (`sqlite3.Row`, SQLAlchemy `Row` or `RowMapping`,
+    `_CompatRow`, `dict`, `Mapping`, or raw DB-API tuple with `cursor.description`)
+    into a plain Python dictionary.
+    """
+    if row is None:
+        return {}
+    if isinstance(row, Mapping):
+        return dict(row)
+    if hasattr(row, "_mapping"):
+        return dict(row._mapping)
+    if hasattr(row, "keys") and callable(row.keys):
+        return {k: row[k] for k in row.keys()}
+    if isinstance(row, (tuple, list)):
+        desc = getattr(cursor, "description", None) if cursor is not None else None
+        if desc:
+            cols = [col[0] for col in desc]
+            return dict(zip(cols, row))
+        return {str(i): v for i, v in enumerate(row)}
+    return dict(row)
+
+
+def _is_connection_like(obj: Any) -> bool:
+    """Return True if obj looks like a DB connection rather than a cursor, Result, or row container."""
+    if isinstance(obj, sqlite3.Connection) or isinstance(obj, _SQLAlchemyCompatConnection):
+        return True
+    if (
+        hasattr(obj, "execute")
+        and not hasattr(obj, "fetchall")
+        and not hasattr(obj, "mappings")
+        and not hasattr(obj, "_mapping")
+        and not isinstance(obj, (Mapping, ABCSequence))
+    ):
+        return True
+    return False
+
+
+def _is_single_row_obj(obj: Any) -> bool:
+    """Return True if obj represents a single row or mapping rather than a sequence of rows."""
+    if isinstance(obj, (Mapping, _CompatRow)):
+        return True
+    if hasattr(obj, "_mapping"):
+        return True
+    if hasattr(obj, "keys") and callable(obj.keys) and not hasattr(obj, "all") and not hasattr(obj, "fetchall"):
+        return True
+    return False
+
+
+def rows_to_dicts(obj: Any, cursor: Optional[Any] = None) -> List[Dict[str, Any]]:
+    """
+    Convert query results from any connection/cursor/result type into a list of dicts:
+    - SQLAlchemy `Result` / `CursorResult` (`obj.mappings().all()`)
+    - SQLAlchemy `MappingResult` (`obj.all()`)
+    - DB-API cursors (`sqlite3.Cursor`, `_SQLAlchemyCompatCursor`, `psycopg2` cursor)
+    - Lists/tuples/iterables of `RowMapping` / `Row` / `sqlite3.Row` / `_CompatRow` / `dict` / tuples
+    Raises a clear `TypeError` if a connection object is passed directly.
+    """
+    if obj is None:
+        return []
+    if _is_connection_like(obj):
+        raise TypeError(
+            "rows_to_dicts() received a database connection instead of a cursor, SQLAlchemy Result, "
+            "or row sequence. Execute the query via `cursor = conn.cursor(); cursor.execute(...)` "
+            "or pass the cursor/Result returned by `conn.execute(...)`."
+        )
+    if hasattr(obj, "mappings") and callable(obj.mappings):
+        mapped = obj.mappings()
+        items = mapped.all() if hasattr(mapped, "all") and callable(mapped.all) else mapped
+        return [dict(m) if isinstance(m, Mapping) else row_to_dict(m, cursor=cursor) for m in items]
+    if hasattr(obj, "all") and callable(obj.all) and not hasattr(obj, "fetchall"):
+        return [row_to_dict(r, cursor=cursor or obj) for r in obj.all()]
+    if hasattr(obj, "fetchall") and callable(obj.fetchall):
+        fetched = obj.fetchall()
+        return [row_to_dict(r, cursor=cursor or obj) for r in fetched]
+    if _is_single_row_obj(obj):
+        return [row_to_dict(obj, cursor=cursor)]
+    if isinstance(obj, (str, bytes)):
+        raise TypeError(f"rows_to_dicts() expected a cursor, Result, or row sequence, got {type(obj).__name__}.")
+    if isinstance(obj, Iterable):
+        return [row_to_dict(r, cursor=cursor) for r in obj]
+    raise TypeError(f"rows_to_dicts() cannot convert unsupported object of type {type(obj).__name__}.")
 
 
 class _CompatResult:
     """Cursor-like wrapper around SQLAlchemy Result."""
 
-    def __init__(self, rows: List[_CompatRow], rowcount: int = 0, lastrowid: int = 0) -> None:
+    def __init__(
+        self,
+        rows: List[_CompatRow],
+        rowcount: int = 0,
+        lastrowid: int = 0,
+        description: Optional[List[Tuple[str, Any, None, None, None, None, None]]] = None,
+    ) -> None:
         self._rows = rows
         self.rowcount = rowcount
         self.lastrowid = lastrowid
+        self.description = description
 
     def fetchone(self) -> Optional[_CompatRow]:
         return self._rows[0] if self._rows else None
@@ -157,32 +312,204 @@ class _CompatResult:
         return list(self._rows)
 
 
-def _translate_sql_for_sa(sql: str, params: Any, dialect: str = "postgresql") -> Tuple[str, Dict[str, Any]]:
-    """Convert `?` positional placeholders and SQLite `INSERT OR IGNORE` for SQLAlchemy execution."""
+def _translate_sql_for_sa(
+    sql: str,
+    params: Any,
+    dialect: str = "postgresql",
+    add_returning_id: bool = False,
+) -> Tuple[str, Dict[str, Any]]:
+    """Convert `?` positional placeholders and SQLite `INSERT OR IGNORE` / `RETURNING id` for SQLAlchemy."""
     out_sql = sql.strip()
-    if dialect == "postgresql" and re.match(r"^INSERT\s+OR\s+IGNORE\s+INTO\s+", out_sql, flags=re.IGNORECASE):
-        out_sql = re.sub(r"^INSERT\s+OR\s+IGNORE\s+INTO\s+", "INSERT INTO ", out_sql, flags=re.IGNORECASE)
-        out_sql = out_sql.rstrip(";") + " ON CONFLICT DO NOTHING"
+    if dialect == "postgresql":
+        if re.match(r"^INSERT\s+OR\s+IGNORE\s+INTO\s+", out_sql, flags=re.IGNORECASE):
+            out_sql = re.sub(r"^INSERT\s+OR\s+IGNORE\s+INTO\s+", "INSERT INTO ", out_sql, flags=re.IGNORECASE)
+            out_sql = out_sql.rstrip(";") + " ON CONFLICT DO NOTHING"
+        elif (
+            add_returning_id
+            and re.match(
+                r"^INSERT\s+INTO\s+(students|subjects|academic_records|attendance_records|users|interventions|study_checkins|audit_logs|study_materials|quiz_attempts|code_snippets)\b",
+                out_sql,
+                flags=re.IGNORECASE,
+            )
+            and "RETURNING" not in out_sql.upper()
+            and "DO NOTHING" not in out_sql.upper()
+        ):
+            out_sql = out_sql.rstrip(";") + " RETURNING id"
 
     if isinstance(params, dict):
-        return out_sql, dict(params)
+        bound: Dict[str, Any] = dict(params)
+        final_sql = out_sql
+    elif params is None:
+        bound = {}
+        final_sql = out_sql
+    else:
+        seq = list(params)
+        bound = {}
+        parts: List[str] = []
+        p_idx = 0
+        in_single_quote = False
+        i = 0
+        n = len(out_sql)
+        while i < n:
+            ch = out_sql[i]
+            if ch == "'":
+                if in_single_quote and i + 1 < n and out_sql[i + 1] == "'":
+                    parts.append("''")
+                    i += 2
+                    continue
+                in_single_quote = not in_single_quote
+                parts.append(ch)
+            elif ch == "?" and not in_single_quote and p_idx < len(seq):
+                pname = f"p_{p_idx}"
+                parts.append(f":{pname}")
+                bound[pname] = seq[p_idx]
+                p_idx += 1
+            else:
+                parts.append(ch)
+            i += 1
+        final_sql = "".join(parts)
 
-    if params is None:
-        return out_sql, {}
+    if dialect == "postgresql":
+        final_sql = re.sub(
+            r"\bCOALESCE\s*\(\s*([^,()]+?)\s*,\s*CURRENT_DATE\s*\)",
+            r"COALESCE(CAST(\1 AS TEXT), CAST(CURRENT_DATE AS TEXT))",
+            final_sql,
+            flags=re.IGNORECASE,
+        )
 
-    seq = list(params)
-    bound: Dict[str, Any] = {}
-    parts: List[str] = []
-    p_idx = 0
-    for ch in out_sql:
-        if ch == "?" and p_idx < len(seq):
-            pname = f"p_{p_idx}"
-            parts.append(f":{pname}")
-            bound[pname] = seq[p_idx]
-            p_idx += 1
+    return final_sql, bound
+
+
+class _SQLAlchemyCompatCursor:
+    """Stateful DB-API-like cursor backed by a SQLAlchemy Connection."""
+
+    def __init__(self, sa_conn: Any, dialect: str = "postgresql") -> None:
+        self._conn = sa_conn
+        self._dialect = dialect
+        self._rows: List[_CompatRow] = []
+        self._pos: int = 0
+        self.rowcount: int = 0
+        self.lastrowid: int = 0
+        self.description: Optional[List[Tuple[str, Any, None, None, None, None, None]]] = None
+
+    def execute(self, sql: str, params: Any = None) -> "_SQLAlchemyCompatCursor":
+        from sqlalchemy import text
+
+        t_sql, bound = _translate_sql_for_sa(
+            sql,
+            params,
+            dialect=self._dialect,
+            add_returning_id=(self._dialect == "postgresql"),
+        )
+        res = self._conn.execute(text(t_sql), bound)
+        rows: List[_CompatRow] = []
+        desc = None
+        if res.returns_rows:
+            cols = list(res.keys())
+            desc = [(c, None, None, None, None, None, None) for c in cols]
+            rows = [_CompatRow(cols, tuple(r)) for r in res.fetchall()]
+        last_id = 0
+        if rows and "RETURNING" in t_sql.upper() and len(rows[0]) > 0:
+            try:
+                last_id = int(rows[0][0] or 0)
+            except Exception:
+                last_id = 0
+            if "RETURNING" not in sql.upper():
+                # Preserve normal cursor semantics for callers not expecting RETURNING rows
+                rows = []
+                desc = None
         else:
-            parts.append(ch)
-    return "".join(parts), bound
+            raw_lastrowid = getattr(res, "lastrowid", None)
+            if raw_lastrowid is not None:
+                try:
+                    last_id = int(raw_lastrowid or 0)
+                except Exception:
+                    last_id = 0
+            else:
+                try:
+                    pk = res.inserted_primary_key
+                    if pk:
+                        last_id = int(pk[0] or 0)
+                except Exception:
+                    last_id = 0
+
+        self._rows = rows
+        self._pos = 0
+        self.description = desc
+        self.rowcount = int(res.rowcount or 0)
+        self.lastrowid = last_id
+        return self
+
+    def executemany(self, sql: str, seq_of_params: Sequence[Any]) -> "_SQLAlchemyCompatCursor":
+        from sqlalchemy import text
+
+        items = list(seq_of_params)
+        self._rows = []
+        self._pos = 0
+        self.description = None
+        if not items:
+            self.rowcount = 0
+            self.lastrowid = 0
+            return self
+
+        first = items[0]
+        if isinstance(first, Mapping) and all(isinstance(p, Mapping) for p in items):
+            t_sql, _ = _translate_sql_for_sa(sql, first, dialect=self._dialect, add_returning_id=False)
+            batch = [dict(p) for p in items]
+            res = self._conn.execute(text(t_sql), batch)
+            self.rowcount = int(res.rowcount or len(batch))
+            self.lastrowid = int(getattr(res, "lastrowid", 0) or 0)
+            return self
+
+        if isinstance(first, (tuple, list)) and all(isinstance(p, (tuple, list)) and len(p) == len(first) for p in items):
+            t_sql, first_bound = _translate_sql_for_sa(sql, first, dialect=self._dialect, add_returning_id=False)
+            if len(first_bound) == len(first):
+                batch = [{f"p_{i}": val for i, val in enumerate(p)} for p in items]
+                res = self._conn.execute(text(t_sql), batch)
+                self.rowcount = int(res.rowcount or len(batch))
+                self.lastrowid = int(getattr(res, "lastrowid", 0) or 0)
+                return self
+
+        total = 0
+        last_id = 0
+        for p in items:
+            self.execute(sql, p)
+            total += max(0, self.rowcount)
+            last_id = self.lastrowid
+        self._rows = []
+        self._pos = 0
+        self.rowcount = total
+        self.lastrowid = last_id
+        return self
+
+    def fetchone(self) -> Optional[_CompatRow]:
+        if self._pos >= len(self._rows):
+            return None
+        row = self._rows[self._pos]
+        self._pos += 1
+        return row
+
+    def fetchmany(self, size: int = 1) -> List[_CompatRow]:
+        if size <= 0 or self._pos >= len(self._rows):
+            return []
+        end = min(len(self._rows), self._pos + int(size))
+        chunk = self._rows[self._pos:end]
+        self._pos = end
+        return chunk
+
+    def fetchall(self) -> List[_CompatRow]:
+        if self._pos >= len(self._rows):
+            return []
+        rest = self._rows[self._pos:]
+        self._pos = len(self._rows)
+        return rest
+
+    def close(self) -> None:
+        self._rows = []
+        self._pos = 0
+
+    def __iter__(self) -> Iterator[_CompatRow]:
+        return iter(self.fetchall())
 
 
 class _SQLAlchemyCompatConnection:
@@ -192,32 +519,38 @@ class _SQLAlchemyCompatConnection:
         self._conn = sa_conn
         self._dialect = dialect
 
-    def execute(self, sql: str, params: Any = None) -> _CompatResult:
-        from sqlalchemy import text
+    def execute(self, sql: str, params: Any = None) -> _SQLAlchemyCompatCursor:
+        cur = _SQLAlchemyCompatCursor(self._conn, dialect=self._dialect)
+        return cur.execute(sql, params)
 
-        t_sql, bound = _translate_sql_for_sa(sql, params, dialect=self._dialect)
-        res = self._conn.execute(text(t_sql), bound)
-        rows: List[_CompatRow] = []
-        if res.returns_rows:
-            cols = list(res.keys())
-            rows = [_CompatRow(cols, tuple(r)) for r in res.fetchall()]
-        last_id = 0
+    def executemany(self, sql: str, seq_of_params: Sequence[Any]) -> _SQLAlchemyCompatCursor:
+        cur = _SQLAlchemyCompatCursor(self._conn, dialect=self._dialect)
+        return cur.executemany(sql, seq_of_params)
+
+    def cursor(self) -> _SQLAlchemyCompatCursor:
+        return _SQLAlchemyCompatCursor(self._conn, dialect=self._dialect)
+
+    def commit(self) -> None:
+        """No-op inside `engine.begin()` context; commits if explicit transaction exists."""
+        return None
+
+    def rollback(self) -> None:
+        """Roll back current SQLAlchemy transaction if active."""
         try:
-            if res.inserted_primary_key:
-                last_id = int(res.inserted_primary_key[0] or 0)
+            self._conn.rollback()
         except Exception:
-            last_id = 0
-        return _CompatResult(rows=rows, rowcount=int(res.rowcount or 0), lastrowid=last_id)
+            pass
 
-    def executemany(self, sql: str, seq_of_params: Sequence[Any]) -> _CompatResult:
-        total = 0
-        for p in seq_of_params:
-            r = self.execute(sql, p)
-            total += max(0, r.rowcount)
-        return _CompatResult(rows=[], rowcount=total, lastrowid=0)
+    def close(self) -> None:
+        """No-op for pooled context-managed connections."""
+        return None
 
-    def cursor(self) -> "_SQLAlchemyCompatConnection":
-        return self
+    def executemany(self, sql: str, seq_of_params: Sequence[Any]) -> _SQLAlchemyCompatCursor:
+        cur = _SQLAlchemyCompatCursor(self._conn, dialect=self._dialect)
+        return cur.executemany(sql, seq_of_params)
+
+    def cursor(self) -> _SQLAlchemyCompatCursor:
+        return _SQLAlchemyCompatCursor(self._conn, dialect=self._dialect)
 
 
 def get_db_path(custom_path: Optional[Union[str, Path]] = None) -> Path:
@@ -271,13 +604,64 @@ def get_connection(db_path: Optional[Union[str, Path]] = DEFAULT_DB_PATH) -> Ite
 get_db_connection = get_connection
 
 
-def init_db(db_path: Optional[Union[str, Path]] = DEFAULT_DB_PATH) -> None:
+@contextmanager
+def get_read_connection(
+    db_path: Optional[Union[str, Path]] = DEFAULT_DB_PATH,
+    allow_sqlite_fallback: bool = True,
+) -> Iterator[Any]:
+    """
+    Read-optimized connection with failover:
+      - Uses `READ_DATABASE_URL` if configured and reachable,
+      - Falls back to primary `DATABASE_URL` or local SQLite (`get_db_path(db_path)`).
+    """
+    read_url = os.getenv("READ_DATABASE_URL", "").strip()
+    if read_url and (db_path is None or Path(str(db_path)).resolve() == DEFAULT_DB_PATH.resolve()):
+        try:
+            sa_url = _normalize_database_url(read_url)
+            engine = create_engine(sa_url, pool_pre_ping=True, future=True)
+            with engine.connect() as sa_conn:
+                yield _SQLAlchemyCompatConnection(sa_conn, dialect="postgresql")
+            return
+        except Exception:
+            try:
+                from src.failover import record_failover_event
+                record_failover_event("Read replica unavailable; falling back to primary/SQLite.", mode="failover")
+            except Exception:
+                pass
+
+    try:
+        with get_connection(db_path) as conn:
+            yield conn
+    except Exception:
+        if not allow_sqlite_fallback:
+            raise
+        try:
+            from src.failover import record_failover_event
+            record_failover_event("Primary DB unavailable; falling back to local SQLite.", mode="sqlite_fallback")
+        except Exception:
+            pass
+        resolved_path = get_db_path(db_path)
+        conn = sqlite3.connect(resolved_path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON;")
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def init_db(db_path: Optional[Union[str, Path]] = DEFAULT_DB_PATH, force: bool = False) -> None:
     """
     Initialize database schema and indices across both SQLite and PostgreSQL.
-    Idempotent and safe to run multiple times.
+    Idempotent and safe to run multiple times; skips redundant DDL round-trips
+    for an already-initialized PostgreSQL URL in the current process unless `force=True`.
     """
     cfg = resolve_database_config(custom_path=db_path)
     is_pg = cfg["backend"] == "postgresql"
+    sa_url = str(cfg.get("sqlalchemy_url", ""))
+    if is_pg and not force and sa_url in _INITIALIZED_PG_URLS:
+        return
     pk_def = "SERIAL PRIMARY KEY" if is_pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
     real_type = "DOUBLE PRECISION" if is_pg else "REAL"
 
@@ -377,7 +761,7 @@ def init_db(db_path: Optional[Union[str, Path]] = DEFAULT_DB_PATH) -> None:
                 username TEXT NOT NULL UNIQUE,
                 password_hash TEXT NOT NULL,
                 salt TEXT NOT NULL,
-                role TEXT NOT NULL CHECK (role IN ('Admin', 'Teacher', 'Student')),
+                role TEXT NOT NULL CHECK (role IN ('Admin', 'Teacher', 'Student', 'Parent', 'Guardian')),
                 full_name TEXT NOT NULL,
                 student_id TEXT UNIQUE,
                 is_active INTEGER NOT NULL DEFAULT 1,
@@ -401,8 +785,10 @@ def init_db(db_path: Optional[Union[str, Path]] = DEFAULT_DB_PATH) -> None:
                 action_taken TEXT NOT NULL,
                 notes TEXT,
                 status TEXT NOT NULL DEFAULT 'Open'
-                    CHECK (status IN ('Open', 'In Progress', 'Resolved', 'Cancelled')),
+                    CHECK (status IN ('Open', 'In Progress', 'Completed', 'Resolved', 'Cancelled')),
                 due_date TEXT,
+                helped_status TEXT NOT NULL DEFAULT 'Pending',
+                follow_up_notes TEXT DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
@@ -445,6 +831,221 @@ def init_db(db_path: Optional[Union[str, Path]] = DEFAULT_DB_PATH) -> None:
             """
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_students_student_id ON students(student_id);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_students_section ON students(section);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_students_department ON students(department);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_academic_student_id ON academic_records(student_id);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_academic_subject_code ON academic_records(subject_code);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_attendance_student_id ON attendance_records(student_id);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_attendance_session_date ON attendance_records(session_date);")
+
+        # 8c. Denormalized Student Performance Summary Table
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS student_performance_summary (
+                student_id TEXT PRIMARY KEY,
+                full_name TEXT NOT NULL,
+                department TEXT,
+                semester INTEGER,
+                section TEXT,
+                attendance_pct REAL NOT NULL DEFAULT 0.0,
+                assessment_avg REAL NOT NULL DEFAULT 0.0,
+                records_count INTEGER NOT NULL DEFAULT 0,
+                risk_indicator TEXT NOT NULL DEFAULT 'Low Risk',
+                cluster_label TEXT NOT NULL DEFAULT 'Steady Learner',
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+
+        # 8b. Phase 3 Onboarding, Usage Analytics & Error Tracking tables
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS user_onboarding (
+                id {pk_def},
+                username TEXT NOT NULL UNIQUE,
+                role TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'completed', 'skipped')),
+                current_step INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS usage_events (
+                id {pk_def},
+                event_name TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'navigation',
+                role TEXT NOT NULL DEFAULT 'Anonymous',
+                page_or_feature TEXT,
+                metadata_json TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_events_created ON usage_events(created_at);")
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS error_events (
+                id {pk_def},
+                error_type TEXT NOT NULL,
+                severity TEXT NOT NULL DEFAULT 'error',
+                source TEXT NOT NULL DEFAULT 'app',
+                message_sanitized TEXT NOT NULL,
+                status_code INTEGER NOT NULL DEFAULT 500,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_error_events_created ON error_events(created_at);")
+
+        # 8d. Model Governance Registry & Human-in-the-Loop Risk Feedback tables
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS model_versions (
+                id {pk_def},
+                version_tag TEXT NOT NULL,
+                model_type TEXT NOT NULL,
+                algorithm TEXT NOT NULL,
+                metrics_json TEXT NOT NULL DEFAULT '{{}}',
+                primary_metric_name TEXT,
+                primary_metric_value REAL,
+                training_rows INTEGER NOT NULL DEFAULT 0,
+                features_json TEXT NOT NULL DEFAULT '[]',
+                is_active INTEGER NOT NULL DEFAULT 1,
+                trained_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_model_versions_type ON model_versions(model_type);")
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS risk_feedback (
+                id {pk_def},
+                student_id TEXT NOT NULL,
+                original_risk_label TEXT NOT NULL,
+                reviewed_risk_label TEXT NOT NULL,
+                action_type TEXT NOT NULL CHECK (action_type IN ('confirm', 'override')),
+                reviewer_username TEXT NOT NULL,
+                reviewer_role TEXT NOT NULL,
+                reason_notes TEXT DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_risk_feedback_student ON risk_feedback(student_id);")
+
+        # 8e. Early-Warning Alerts Log table
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS alerts_log (
+                id {pk_def},
+                student_id TEXT NOT NULL,
+                severity TEXT NOT NULL DEFAULT 'warning',
+                alert_type TEXT NOT NULL,
+                message TEXT NOT NULL,
+                recipient_role TEXT NOT NULL DEFAULT 'Teacher',
+                channel TEXT NOT NULL DEFAULT 'in_app',
+                delivery_status TEXT NOT NULL DEFAULT 'logged',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_alerts_log_student ON alerts_log(student_id);")
+
+        # 8f. Student Goals & Target Progress Tracking table
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS student_goals (
+                id {pk_def},
+                student_id TEXT NOT NULL,
+                goal_type TEXT NOT NULL CHECK (goal_type IN ('marks', 'attendance', 'study_hours')),
+                subject_code TEXT DEFAULT '',
+                target_value REAL NOT NULL,
+                current_value REAL NOT NULL DEFAULT 0.0,
+                milestone_note TEXT DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Achieved', 'Paused')),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_student_goals_student ON student_goals(student_id);")
+
+        # Safe additive migration for interventions effectiveness columns on existing DBs
+        if is_pg:
+            conn.execute("ALTER TABLE interventions ADD COLUMN IF NOT EXISTS helped_status TEXT NOT NULL DEFAULT 'Pending';")
+            conn.execute("ALTER TABLE interventions ADD COLUMN IF NOT EXISTS follow_up_notes TEXT DEFAULT '';")
+        else:
+            int_cols = {r["name"] for r in conn.execute("PRAGMA table_info(interventions);").fetchall()}
+            if "helped_status" not in int_cols:
+                conn.execute("ALTER TABLE interventions ADD COLUMN helped_status TEXT NOT NULL DEFAULT 'Pending';")
+            if "follow_up_notes" not in int_cols:
+                conn.execute("ALTER TABLE interventions ADD COLUMN follow_up_notes TEXT DEFAULT '';")
+
+        # 9. BMSIT Study Materials table
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS study_materials (
+                id {pk_def},
+                title TEXT NOT NULL,
+                semester INTEGER NOT NULL CHECK (semester BETWEEN 1 AND 8),
+                subject TEXT NOT NULL,
+                module_name TEXT NOT NULL,
+                material_type TEXT NOT NULL,
+                tags TEXT DEFAULT '',
+                file_name TEXT,
+                mime_type TEXT,
+                file_path TEXT,
+                external_url TEXT,
+                uploaded_by TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_materials_sem_subj ON study_materials(semester, subject);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_materials_type ON study_materials(material_type);")
+
+        # 10. Quiz & GATE / Lab Practice Attempts table
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS quiz_attempts (
+                id {pk_def},
+                student_id TEXT,
+                mode TEXT NOT NULL,
+                topic TEXT NOT NULL,
+                score {real_type} NOT NULL,
+                max_score {real_type} NOT NULL,
+                accuracy_pct {real_type} NOT NULL,
+                duration_sec {real_type} NOT NULL DEFAULT 0,
+                submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_quiz_attempts_student ON quiz_attempts(student_id);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_quiz_attempts_mode ON quiz_attempts(mode);")
+
+        # 11. Built-in Code Editor Snippets table
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS code_snippets (
+                id {pk_def},
+                user_id INTEGER,
+                student_id TEXT,
+                title TEXT NOT NULL,
+                language TEXT NOT NULL,
+                module_or_lab TEXT DEFAULT '',
+                code_text TEXT NOT NULL,
+                stdin_text TEXT DEFAULT '',
+                last_output TEXT DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_code_snippets_user ON code_snippets(user_id);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_code_snippets_student ON code_snippets(student_id);")
 
         # Safe idempotent column migrations for existing databases
         if is_pg:
@@ -472,6 +1073,9 @@ def init_db(db_path: Optional[Union[str, Path]] = DEFAULT_DB_PATH) -> None:
             conn.execute("ALTER TABLE students ADD COLUMN cluster_label TEXT DEFAULT 'Steady Core Learners';")
         if "section" not in att_cols:
             conn.execute("ALTER TABLE attendance_records ADD COLUMN section TEXT;")
+
+    if is_pg and sa_url:
+        _INITIALIZED_PG_URLS.add(sa_url)
 
 
 def log_audit_event(
@@ -518,7 +1122,7 @@ def list_audit_logs(
             """,
             (safe_limit,),
         ).fetchall()
-    return [dict(r) for r in rows]
+    return rows_to_dicts(rows)
 
 
 def upsert_student(
@@ -567,7 +1171,7 @@ def get_student_by_id(
         cursor = conn.cursor()
         cursor.execute(sql, (student_id,))
         row = cursor.fetchone()
-        return dict(row) if row else None
+        return row_to_dict(row, cursor=cursor) if row else None
 
 
 def list_students(
@@ -593,7 +1197,87 @@ def list_students(
     with get_connection(db_path) as conn:
         cursor = conn.cursor()
         cursor.execute(sql, params)
-        return [dict(row) for row in cursor.fetchall()]
+        return rows_to_dicts(cursor)
+
+
+_HEALTH_CORE_TABLES: Tuple[str, ...] = (
+    "students",
+    "users",
+    "academic_records",
+    "attendance_records",
+    "audit_logs",
+)
+
+
+def create_sqlite_snapshot(
+    db_path: Optional[Union[str, Path]] = DEFAULT_DB_PATH,
+    backup_dir: Union[str, Path] = "dataset/backups",
+    keep_last: int = 10,
+) -> Dict[str, Any]:
+    """Create a transaction-safe SQLite snapshot when SQLite is active; no-op notice on PostgreSQL."""
+    cfg = resolve_database_config(custom_path=db_path)
+    if cfg["backend"] != "sqlite":
+        return {
+            "ok": False,
+            "backend": cfg["backend"],
+            "message": "Managed PostgreSQL uses server-side snapshots rather than local SQLite backups.",
+        }
+    try:
+        from src.backup import create_db_backup
+    except ImportError:
+        from backup import create_db_backup
+    return create_db_backup(db_path=cfg["sqlite_path"], backup_dir=backup_dir, keep_last=keep_last)
+
+
+def get_system_health_summary(
+    db_path: Optional[Union[str, Path]] = DEFAULT_DB_PATH,
+    create_backup: bool = False,
+    backup_dir: Union[str, Path] = "dataset/backups",
+) -> Dict[str, Any]:
+    """
+    Inspect database connectivity, active backend (`postgresql` or `sqlite`), and core
+    table row counts without ever exposing raw credentials or connection strings.
+    """
+    cfg = resolve_database_config(custom_path=db_path)
+    backend = str(cfg["backend"])
+    masked_target = str(cfg["masked_url"]) if backend == "postgresql" else str(cfg["sqlite_path"].name)
+    table_counts: Dict[str, int] = {tbl: 0 for tbl in _HEALTH_CORE_TABLES}
+    connected = False
+    error_message: Optional[str] = None
+
+    try:
+        init_db(db_path)
+        with get_connection(db_path) as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT 1;")
+            cur.fetchone()
+            for tbl in _HEALTH_CORE_TABLES:
+                cur.execute(f"SELECT COUNT(*) AS cnt FROM {tbl};")
+                row = cur.fetchone()
+                table_counts[tbl] = int(row["cnt"] if row else 0)
+            connected = True
+    except Exception as exc:
+        error_message = type(exc).__name__
+
+    db_size_bytes = 0
+    if backend == "sqlite":
+        sqlite_file = Path(cfg["sqlite_path"])
+        if sqlite_file.exists():
+            db_size_bytes = sqlite_file.stat().st_size
+
+    summary: Dict[str, Any] = {
+        "backend": backend,
+        "connected": connected,
+        "status": "online" if connected else "degraded",
+        "masked_target": masked_target,
+        "table_counts": table_counts,
+        "db_size_bytes": db_size_bytes,
+        "backup_supported": backend == "sqlite",
+        "error": error_message,
+    }
+    if create_backup:
+        summary["backup_result"] = create_sqlite_snapshot(db_path=db_path, backup_dir=backup_dir)
+    return summary
 
 
 # Re-export high-level student manager operations for direct access via src.db
