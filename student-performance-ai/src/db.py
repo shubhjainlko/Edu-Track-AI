@@ -327,7 +327,7 @@ def _translate_sql_for_sa(
         elif (
             add_returning_id
             and re.match(
-                r"^INSERT\s+INTO\s+(students|subjects|academic_records|attendance_records|users|interventions|study_checkins|audit_logs|study_materials|quiz_attempts|code_snippets|subject_modules|math_formulas)\b",
+                r"^INSERT\s+INTO\s+(students|subjects|academic_records|attendance_records|users|interventions|study_checkins|audit_logs|study_materials|quiz_attempts|code_snippets|subject_modules|math_formulas|practice_snippets)\b",
                 out_sql,
                 flags=re.IGNORECASE,
             )
@@ -1103,6 +1103,26 @@ def init_db(db_path: Optional[Union[str, Path]] = DEFAULT_DB_PATH, force: bool =
         conn.execute("CREATE INDEX IF NOT EXISTS idx_math_formulas_user_mod ON math_formulas(user_email, module_name);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_math_formulas_topic ON math_formulas(topic);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_math_formulas_important ON math_formulas(is_important);")
+
+        # 14. Subject Practice Code Snippets table (per user, subject, module)
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS practice_snippets (
+                id {pk_def},
+                user_email TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                module_name TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL,
+                language TEXT NOT NULL,
+                code_text TEXT NOT NULL,
+                stdin_text TEXT DEFAULT '',
+                last_output TEXT DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_practice_snippets_user_subj ON practice_snippets(user_email, subject);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_practice_snippets_lang ON practice_snippets(language);")
 
         # Safe idempotent column migrations for existing databases
         if is_pg:

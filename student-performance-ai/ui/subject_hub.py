@@ -43,9 +43,11 @@ try:
         list_subject_modules,
         read_module_file_bytes,
     )
+    from ui.code_editor import render_subject_coding_workspace
     from ui.components.primitives import empty_state, section_header, status_chip
     from ui.styles import format_user_error
 except ImportError:
+    from code_editor import render_subject_coding_workspace
     from db import resolve_database_config
     from math_hub import (
         MATH_CORE_MODULES,
@@ -688,4 +690,15 @@ def render_my_five_subjects_view(
                 db_path=db_path,
                 uploaded_math_modules=all_for_subject,
                 key_prefix=f"{key_prefix}_math",
+            )
+    elif selected_subject in ("DSA", "Object-Oriented Programming", "Database Management Systems"):
+        st.markdown("---")
+        with tab_error_boundary(f"{selected_subject} Coding Workspace", context=f"ui.subject_hub.code_{subj_slug}"):
+            render_subject_coding_workspace(
+                subject=selected_subject,
+                user_email=owner_email,
+                user_role=user_role,
+                uploaded_modules=all_for_subject,
+                db_path=db_path,
+                key_prefix=f"{key_prefix}_code",
             )
