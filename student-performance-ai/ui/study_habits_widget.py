@@ -12,6 +12,7 @@ from typing import Optional, Union
 import pandas as pd
 import streamlit as st
 
+from src.resilience import tab_error_boundary
 from src.study_habits import (
     log_study_checkin,
     get_study_habit_summary,
@@ -30,13 +31,22 @@ def render_study_habit_widget(
 ) -> None:
     """
     Render the Study Habit & Streak Check-In widget for a given student.
-
-    Args:
-        student_id: Target student ID.
-        weekly_target_minutes: Weekly study goal in minutes (default 600).
-        db_path: Optional SQLite database path.
-        default_topic: Optional suggested topic to pre-fill the check-in form.
     """
+    with tab_error_boundary("Study Habit & Streak Check-In", context="ui.study_habits.widget"):
+        _render_study_habit_widget_inner(
+            student_id=student_id,
+            weekly_target_minutes=weekly_target_minutes,
+            db_path=db_path,
+            default_topic=default_topic,
+        )
+
+
+def _render_study_habit_widget_inner(
+    student_id: str,
+    weekly_target_minutes: int = 600,
+    db_path: Optional[Union[str, Path]] = None,
+    default_topic: Optional[str] = None,
+) -> None:
     st.markdown("### 🔥 Study Habit & Streak Check-In")
     st.caption(
         "Log daily study sessions to build momentum, track weekly study minutes against your target, "

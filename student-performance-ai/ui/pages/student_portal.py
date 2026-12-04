@@ -17,10 +17,12 @@ try:
     from src.prediction import predict_student_profile
     from src.recommendations import generate_spaced_repetition_plan, simulate_student_what_if
     from src.reports import build_escaped_html_summary_report, build_sanitized_summary_csv
+    from src.resilience import safe_dict, safe_float, safe_get, tab_error_boundary
     from ui.components.primitives import (
         empty_state,
         info_callout,
         kpi_card,
+        progress_bar,
         progress_ring,
         section_header,
         status_chip,
@@ -33,10 +35,12 @@ except ImportError:
     from prediction import predict_student_profile
     from recommendations import generate_spaced_repetition_plan, simulate_student_what_if
     from reports import build_escaped_html_summary_report, build_sanitized_summary_csv
+    from resilience import safe_dict, safe_float, safe_get, tab_error_boundary
     from components.primitives import (
         empty_state,
         info_callout,
         kpi_card,
+        progress_bar,
         progress_ring,
         section_header,
         status_chip,
@@ -72,11 +76,13 @@ def render_student_dashboard_page(
     db_path: Path,
 ) -> None:
     """Render the redesigned Student Personal Academic Dashboard."""
-    pred = predict_student_profile(student_data)
-    risk_tier = pred.get("risk_tier", "Low Risk")
-    pred_marks = float(pred.get("predicted_marks", student_data.get("final_exam_score", 70.0)) or 70.0)
-    actual_avg = float(student_data.get("assignment_avg", 65.0) or 65.0)
-    att_pct = float(student_data.get("attendance_pct", 75.0) or 75.0)
+    student_data = safe_dict(student_data)
+    plan = safe_dict(plan)
+    pred = safe_dict(predict_student_profile(student_data))
+    risk_tier = str(safe_get(pred, "risk_tier", "Low Risk") or "Low Risk")
+    pred_marks = safe_float(safe_get(pred, "predicted_marks", safe_get(student_data, "final_exam_score", 70.0)), 70.0)
+    actual_avg = safe_float(safe_get(student_data, "assignment_avg", 65.0), 65.0)
+    att_pct = safe_float(safe_get(student_data, "attendance_pct", 75.0), 75.0)
 
     student_profile_header(
         name=str(plan.get("full_name") or student_data.get("full_name") or "Student"),
@@ -176,6 +182,10 @@ def render_student_dashboard_page(
     # Row 3: Personal What-If Simulator (@st.fragment)
     @st.fragment
     def _render_student_what_if_simulator() -> None:
+        with tab_error_boundary("Personal What-If Simulator", context="ui.student_portal.what_if"):
+            _render_student_what_if_inner()
+
+    def _render_student_what_if_inner() -> None:
         with st.container(border=True):
             section_header("Personal What-If Simulator", "Preview how target attendance and upcoming scores influence your projected standing.")
             with st.form("student_what_if_form", clear_on_submit=False):
@@ -185,7 +195,7 @@ def render_student_dashboard_page(
                         "Target Attendance (%)",
                         min_value=0.0,
                         max_value=100.0,
-                        value=float(student_data.get("attendance_pct", 75.0) or 75.0),
+                        value=safe_float(safe_get(student_data, "attendance_pct", 75.0), 75.0),
                         step=0.5,
                         key=f"whatif_att_{active_student_id}",
                     )
@@ -194,32 +204,37 @@ def render_student_dashboard_page(
                         "Target Upcoming Assessment Score (%)",
                         min_value=0.0,
                         max_value=100.0,
-                        value=float(student_data.get("final_exam_score", 70.0) or 70.0),
+                        value=safe_float(safe_get(student_data, "final_exam_score", 70.0), 70.0),
                         step=0.5,
                         key=f"whatif_assess_{active_student_id}",
                     )
                 st.form_submit_button("Preview Decision-Support Estimate", type="primary")
 
-            sim = simulate_student_what_if(student_data, tgt_att, tgt_assess)
+            sim = safe_dict(simulate_student_what_if(student_data, tgt_att, tgt_assess))
+            est_score = safe_float(safe_get(sim, "estimated_score_pct", 0.0), 0.0)
+            score_delta = safe_float(safe_get(sim, "score_delta", 0.0), 0.0)
+            est_tier = str(safe_get(sim, "estimated_risk_tier", "Medium Risk") or "Medium Risk")
+            rec_hrs = safe_float(safe_get(sim, "recommended_weekly_hours", 8.0), 8.0)
             s1, s2, s3 = st.columns(3)
             with s1:
-                kpi_card("Estimated Standing", f"{sim['estimated_score_pct']:.1f}%", f"{sim['score_delta']:+.1f}% vs current", icon="📈", trend="up" if sim["score_delta"] >= 0 else "down")
+                kpi_card("Estimated Standing", f"{est_score:.1f}%", f"{score_delta:+.1f}% vs current", icon="📈", trend="up" if score_delta >= 0 else "down")
             with s2:
-                kpi_card("Estimated Risk Tier", sim["estimated_risk_tier"], icon="🛡️")
+                kpi_card("Estimated Risk Tier", est_tier, icon="🛡️")
             with s3:
-                kpi_card("Suggested Weekly Study", f"{sim['recommended_weekly_hours']:.0f} hrs/wk", icon="⏱️")
-            st.caption(sim["updated_study_focus"])
+                kpi_card("Suggested Weekly Study", f"{rec_hrs:.0f} hrs/wk", icon="⏱️")
+            st.caption(str(safe_get(sim, "updated_study_focus", "")))
 
     _render_student_what_if_simulator()
 
     # Row 4: Study Habit & Spaced-Repetition Checklist
-    dw = plan["diagnosed_weakness"]
-    render_study_habit_widget(
-        student_id=active_student_id,
-        weekly_target_minutes=600,
-        db_path=db_path,
-        default_topic=dw.get("topic"),
-    )
+    dw = safe_dict(safe_get(plan, "diagnosed_weakness", {}))
+    with tab_error_boundary("Study Habit & Streak Check-In", context="ui.student_portal.study_habits"):
+        render_study_habit_widget(
+            student_id=active_student_id,
+            weekly_target_minutes=600,
+            db_path=db_path,
+            default_topic=safe_get(dw, "topic"),
+        )
 
     # Row 5: Downloadable Personal Summary Report
     personal_summary_rows = [{
@@ -282,18 +297,24 @@ def render_student_dashboard_page(
         stu_actor = {"role": "Student", "student_id": active_student_id}
         goals = list_student_goals(active_student_id, actor=stu_actor, db_path=db_path)
         for g in goals[:5]:
+            g_dict = safe_dict(g)
+            g_id = safe_get(g_dict, "id", "")
+            g_type_lbl = str(safe_get(g_dict, "goal_type", "goal")).replace("_", " ").title()
+            g_curr_val = safe_float(safe_get(g_dict, "current_value", 0.0), 0.0)
+            g_tgt_val = safe_float(safe_get(g_dict, "target_value", 100.0), 100.0)
+            g_status = str(safe_get(g_dict, "status", "Active") or "Active")
             progress_bar(
-                float(g.get("progress_pct") or 0.0),
-                label=f"{g['goal_type'].replace('_', ' ').title()} ({g['current_value']}/{g['target_value']}) — {g['status']}",
-                variant="success" if g["status"] == "Achieved" else "brand",
+                safe_float(safe_get(g_dict, "progress_pct", 0.0), 0.0),
+                label=f"{g_type_lbl} ({g_curr_val}/{g_tgt_val}) — {g_status}",
+                variant="success" if g_status == "Achieved" else "brand",
             )
-            with st.form(f"upd_goal_{g['id']}", clear_on_submit=False):
+            with st.form(f"upd_goal_{g_id}", clear_on_submit=False):
                 ug1, ug2 = st.columns([2, 1])
                 with ug1:
-                    new_cv = st.number_input("Current Progress", min_value=0.0, max_value=100.0, value=float(g["current_value"]), key=f"gcv_{g['id']}")
+                    new_cv = st.number_input("Current Progress", min_value=0.0, max_value=100.0, value=g_curr_val, key=f"gcv_{g_id}")
                 with ug2:
                     if st.form_submit_button("Update Goal", use_container_width=True):
-                        update_goal_progress(g["id"], new_cv, actor=stu_actor, db_path=db_path)
+                        update_goal_progress(g_id, new_cv, actor=stu_actor, db_path=db_path)
                         st.rerun()
 
         with st.form(f"add_goal_form_{active_student_id}", clear_on_submit=True):
@@ -324,15 +345,17 @@ def render_student_dashboard_page(
 def render_student_resources_cards(plan: Dict[str, Any]) -> None:
     """Render clean video & practice resource cards for the Student resources view."""
     section_header("Diagnosed Weak Topics & Curated Resources", "Structured video lessons and tiered practice questions.")
-    resources = plan.get("learning_resources", [])
+    plan_dict = safe_dict(plan)
+    resources = safe_get(plan_dict, "learning_resources", []) or []
     if not resources:
         empty_state("🎥", "No weak-topic resource cards generated yet.")
         return
 
-    for lr in resources:
+    for raw_lr in resources:
+        lr = safe_dict(raw_lr)
         with st.container(border=True):
-            st.markdown(f"#### {lr['subject']} — {lr['topic']}")
-            st.caption(str(lr.get("study_action_plan") or ""))
+            st.markdown(f"#### {safe_get(lr, 'subject', 'Core')} — {safe_get(lr, 'topic', 'Topic')}")
+            st.caption(str(safe_get(lr, "study_action_plan") or ""))
 
             r_col1, r_col2 = st.columns([1.1, 1.0])
             with r_col1:
@@ -352,8 +375,8 @@ def render_student_resources_cards(plan: Dict[str, Any]) -> None:
                 else:
                     st.markdown(f"**{html.escape(str(lr.get('video_title') or 'Recommended Lecture'))}**")
                     st.link_button("▶ Watch Lecture", str(lr.get("video_url") or "https://youtube.com"), use_container_width=True)
-                if lr.get("reading_ref"):
-                    st.caption(f"Textbook Reference: {lr['reading_ref']}")
+                if safe_get(lr, "reading_ref"):
+                    st.caption(f"Textbook Reference: {safe_get(lr, 'reading_ref', '')}")
 
             with r_col2:
                 st.markdown("##### 📝 Progressive Practice Questions")

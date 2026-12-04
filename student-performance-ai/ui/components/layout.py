@@ -27,14 +27,15 @@ def render_grouped_sidebar(
     Render unified grouped sidebar navigation with brand emblem, role badge,
     active-page highlight, Light/Dark mode toggle, and bottom user card + logout.
     """
-    role = str(auth_user.get("role") or "Student")
-    full_name = str(auth_user.get("full_name") or auth_user.get("username") or "User")
+    user_dict = auth_user if isinstance(auth_user, dict) else {}
+    role = str(user_dict.get("role") or "Student")
+    full_name = str(user_dict.get("full_name") or user_dict.get("username") or "User")
     all_pages = [page for _, items in nav_groups for page, _ in items]
     state_key = f"edu_active_nav_{role}"
-    if st.session_state.get(state_key) not in all_pages:
+    if all_pages and st.session_state.get(state_key) not in all_pages:
         st.session_state[state_key] = all_pages[0]
 
-    active_page = st.session_state[state_key]
+    active_page = st.session_state.get(state_key, all_pages[0] if all_pages else "")
 
     with st.sidebar:
         st.markdown(
@@ -88,7 +89,7 @@ def render_grouped_sidebar(
         if st.button("🚪 Sign Out", key=f"logout_btn_{role}", use_container_width=True):
             on_logout()
 
-    return str(st.session_state[state_key])
+    return str(st.session_state.get(state_key, active_page))
 
 
 def render_top_bar(

@@ -327,7 +327,7 @@ def _translate_sql_for_sa(
         elif (
             add_returning_id
             and re.match(
-                r"^INSERT\s+INTO\s+(students|subjects|academic_records|attendance_records|users|interventions|study_checkins|audit_logs|study_materials|quiz_attempts|code_snippets)\b",
+                r"^INSERT\s+INTO\s+(students|subjects|academic_records|attendance_records|users|interventions|study_checkins|audit_logs|study_materials|quiz_attempts|code_snippets|subject_modules|math_formulas)\b",
                 out_sql,
                 flags=re.IGNORECASE,
             )
@@ -1046,6 +1046,63 @@ def init_db(db_path: Optional[Union[str, Path]] = DEFAULT_DB_PATH, force: bool =
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_code_snippets_user ON code_snippets(user_id);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_code_snippets_student ON code_snippets(student_id);")
+
+        # 12. Personal 5-Subject Study Modules table
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS subject_modules (
+                id {pk_def},
+                user_email TEXT NOT NULL,
+                subject TEXT NOT NULL CHECK (
+                    subject IN (
+                        'Mathematics',
+                        'Operating Systems',
+                        'Database Management Systems',
+                        'DSA',
+                        'Object-Oriented Programming'
+                    )
+                ),
+                module_number INTEGER NOT NULL CHECK (module_number >= 1),
+                module_title TEXT NOT NULL,
+                resource_type TEXT NOT NULL CHECK (
+                    resource_type IN (
+                        'Lecture Notes',
+                        'Formula Sheet',
+                        'Lab Manual',
+                        'Past Paper',
+                        'Reference PDF'
+                    )
+                ),
+                file_name TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                notes_summary TEXT DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_subject_modules_user_subj ON subject_modules(user_email, subject);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_subject_modules_subj_mod ON subject_modules(subject, module_number);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_subject_modules_type ON subject_modules(resource_type);")
+
+        # 13. Mathematics Topic & Formula Hub table
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS math_formulas (
+                id {pk_def},
+                user_email TEXT NOT NULL,
+                module_name TEXT NOT NULL,
+                topic TEXT NOT NULL,
+                formula_title TEXT NOT NULL,
+                latex_expression TEXT NOT NULL,
+                plain_explanation TEXT NOT NULL DEFAULT '',
+                is_important INTEGER NOT NULL DEFAULT 0 CHECK (is_important IN (0, 1)),
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_math_formulas_user_mod ON math_formulas(user_email, module_name);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_math_formulas_topic ON math_formulas(topic);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_math_formulas_important ON math_formulas(is_important);")
 
         # Safe idempotent column migrations for existing databases
         if is_pg:

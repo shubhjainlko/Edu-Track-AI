@@ -14,6 +14,7 @@ import streamlit as st
 import pandas as pd
 
 from src.db import get_db_path, get_student_by_id
+from src.resilience import tab_error_boundary
 from src.academic_manager import StudentNotFoundError
 from src.student_manager import (
     get_all_students,
@@ -55,6 +56,7 @@ def render_student_management_tab() -> None:
     # SUB-TAB 1: Search & Filter Roster
     # -------------------------------------------------------------
     with sub_tab1:
+      with tab_error_boundary("Search & Filter Roster", context="ui.student_mgmt.search"):
         st.subheader("📋 Student Roster Explorer")
 
         f_col1, f_col2, f_col3 = st.columns([2, 1, 1])
@@ -99,6 +101,7 @@ def render_student_management_tab() -> None:
     # SUB-TAB 2: Add New Student
     # -------------------------------------------------------------
     with sub_tab2:
+      with tab_error_boundary("Add New Student", context="ui.student_mgmt.add"):
         st.subheader("➕ Register New Student Profile")
         st.write("Input student enrollment credentials. All fields are validated before database entry.")
 
@@ -143,6 +146,7 @@ def render_student_management_tab() -> None:
     # SUB-TAB 3: Update Profile
     # -------------------------------------------------------------
     with sub_tab3:
+      with tab_error_boundary("Update Profile", context="ui.student_mgmt.update"):
         st.subheader("✏️ Update Existing Student Profile")
 
         students = get_all_students(db_path=db_path)
@@ -202,6 +206,7 @@ def render_student_management_tab() -> None:
     # SUB-TAB 4: Delete Record
     # -------------------------------------------------------------
     with sub_tab4:
+      with tab_error_boundary("Delete Record", context="ui.student_mgmt.delete"):
         st.subheader("🗑️ Delete Student Record")
         st.warning("Caution: Deleting a student record will cascade delete all associated academic telemetry and attendance records.")
 

@@ -23,6 +23,7 @@ from src.academic_manager import (
     ValidationError,
 )
 from src.db import log_audit_event
+from src.resilience import tab_error_boundary
 from src.student_manager import get_all_students
 
 
@@ -32,7 +33,16 @@ def render_faculty_workspace_view(
     actor_username: str = "faculty",
     actor_role: str = "Teacher",
 ) -> None:
-    """Render the Staff / Faculty Workspace for Attendance and Mid-Sem / End-Sem / CCA marks."""
+  """Render the Staff / Faculty Workspace for Attendance and Mid-Sem / End-Sem / CCA marks."""
+  with tab_error_boundary("Faculty Workspace", context="ui.faculty.workspace"):
+    _render_faculty_workspace_body(db_path=db_path, actor_username=actor_username, actor_role=actor_role)
+
+
+def _render_faculty_workspace_body(
+    db_path: Optional[Union[str, Path]] = None,
+    actor_username: str = "faculty",
+    actor_role: str = "Teacher",
+) -> None:
     st.subheader("🧑‍🏫 Staff / Faculty Workspace — Attendance & Exam Marks")
     st.caption(
         "Filter by section, subject, or student to mark attendance and record **Mid-Sem**, "
@@ -107,6 +117,7 @@ def render_faculty_workspace_view(
     tab_att, tab_marks = st.tabs(["📅 Attendance Marking", "📝 Mid-Sem / End-Sem / CCA Marks"])
 
     with tab_att:
+      with tab_error_boundary("Attendance Marking", context="ui.faculty.attendance"):
         with st.container(border=True):
             with st.form("faculty_attendance_form", clear_on_submit=False):
                 a1, a2, a3 = st.columns(3)
@@ -140,6 +151,7 @@ def render_faculty_workspace_view(
                         st.error(str(err))
 
     with tab_marks:
+      with tab_error_boundary("Mid-Sem / End-Sem / CCA Marks", context="ui.faculty.marks"):
         with st.container(border=True):
             with st.form("faculty_marks_form", clear_on_submit=False):
                 m1, m2, m3 = st.columns(3)
@@ -190,12 +202,14 @@ def render_faculty_workspace_view(
             f"📝 Mid-Sem / End-Sem / CCA Marks ({len(saved['marks_records'])})",
         ])
         with tab_saved_att:
-            if saved["attendance_records"]:
-                st.dataframe(pd.DataFrame(saved["attendance_records"]), use_container_width=True, hide_index=True)
-            else:
-                st.info("No attendance records yet for this filter.")
+            with tab_error_boundary("Recent Attendance Table", context="ui.faculty.saved_attendance"):
+                if saved.get("attendance_records"):
+                    st.dataframe(pd.DataFrame(saved["attendance_records"]), use_container_width=True, hide_index=True)
+                else:
+                    st.info("No attendance records yet for this filter.")
         with tab_saved_marks:
-            if saved["marks_records"]:
-                st.dataframe(pd.DataFrame(saved["marks_records"]), use_container_width=True, hide_index=True)
-            else:
-                st.info("No assessment marks yet for this filter.")
+            with tab_error_boundary("Saved Marks Table", context="ui.faculty.saved_marks"):
+                if saved.get("marks_records"):
+                    st.dataframe(pd.DataFrame(saved["marks_records"]), use_container_width=True, hide_index=True)
+                else:
+                    st.info("No assessment marks yet for this filter.")

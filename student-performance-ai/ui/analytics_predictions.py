@@ -16,6 +16,7 @@ import numpy as np
 import streamlit as st
 
 from src.db import get_connection, get_db_path
+from src.resilience import safe_dict, safe_float, safe_get, tab_error_boundary
 from src.student_manager import get_all_students
 from src.academic_manager import calculate_marks_summary
 from src.visualizations import (
@@ -120,6 +121,7 @@ def render_analytics_and_predictions_view(
     # TAB 1: Cohort Visual Analytics & EDA
     # -------------------------------------------------------------------------
     with tab_eda:
+      with tab_error_boundary("Cohort Visual Analytics & EDA", context="ui.analytics.eda"):
         st.markdown("### 📊 Exploratory Data Analysis & Visualizations")
 
         # Top-level EDA KPI Summary
@@ -241,6 +243,7 @@ def render_analytics_and_predictions_view(
     # TAB 2: Student AI Diagnostic & Inference Engine
     # -------------------------------------------------------------------------
     with tab_student_ai:
+      with tab_error_boundary("Student AI Predictor & Diagnostic", context="ui.analytics.student_ai"):
         st.markdown("### 🔮 Individual Student AI Diagnostic & Multi-Model Inference")
         st.markdown(
             "Select an enrolled student or customize input features to forecast final exam marks, "
@@ -273,13 +276,13 @@ def render_analytics_and_predictions_view(
             with st.expander("⚙️ Adjust Student Diagnostic Parameters for Simulation", expanded=False):
                 sim_col1, sim_col2, sim_col3 = st.columns(3)
                 with sim_col1:
-                    sim_att = st.slider("Attendance Rate (%)", 0.0, 100.0, float(student_raw.get("attendance_pct", 75.0)), step=0.5)
-                    sim_study = st.slider("Weekly Study Hours", 0.0, 40.0, float(student_raw.get("study_hours_per_week", 10.0)), step=0.5)
+                    sim_att = st.slider("Attendance Rate (%)", 0.0, 100.0, max(0.0, min(100.0, safe_float(safe_get(student_raw, "attendance_pct", 75.0), 75.0))), step=0.5)
+                    sim_study = st.slider("Weekly Study Hours", 0.0, 40.0, max(0.0, min(40.0, safe_float(safe_get(student_raw, "study_hours_per_week", 10.0), 10.0))), step=0.5)
                 with sim_col2:
-                    sim_quiz = st.slider("Quiz Average (%)", 0.0, 100.0, float(student_raw.get("quiz_avg", 65.0)), step=0.5)
-                    sim_assign = st.slider("Assignment Average (%)", 0.0, 100.0, float(student_raw.get("assignment_avg", 65.0)), step=0.5)
+                    sim_quiz = st.slider("Quiz Average (%)", 0.0, 100.0, max(0.0, min(100.0, safe_float(safe_get(student_raw, "quiz_avg", 65.0), 65.0))), step=0.5)
+                    sim_assign = st.slider("Assignment Average (%)", 0.0, 100.0, max(0.0, min(100.0, safe_float(safe_get(student_raw, "assignment_avg", 65.0), 65.0))), step=0.5)
                 with sim_col3:
-                    sim_hist = st.slider("Historical Score (%)", 0.0, 100.0, float(student_raw.get("historical_score", 65.0)), step=0.5)
+                    sim_hist = st.slider("Historical Score (%)", 0.0, 100.0, max(0.0, min(100.0, safe_float(safe_get(student_raw, "historical_score", 65.0), 65.0))), step=0.5)
                     sim_subj = st.selectbox(
                         "Subject",
                         ["Data Structures", "Algorithms", "Database Systems", "Operating Systems", "Computer Networks"],
@@ -299,24 +302,24 @@ def render_analytics_and_predictions_view(
 
             # Execute real-time multi-model inference
             with st.spinner("Executing AI inference models..."):
-                pred_result = predict_student_profile(inference_profile)
+                pred_result = safe_dict(predict_student_profile(inference_profile))
 
             # Display Predicted AI Outcomes
-            st.markdown(f"#### Diagnostic Results for `{selected_id}` ({student_raw.get('name', 'Student')})")
+            st.markdown(f"#### Diagnostic Results for `{selected_id}` ({safe_get(student_raw, 'name') or safe_get(student_raw, 'full_name') or 'Student'})")
 
             res_c1, res_c2, res_c3 = st.columns(3)
             with res_c1:
                 st.metric(
                     "Marks Regression",
-                    f"{pred_result['predicted_marks']:.1f}%",
+                    f"{safe_float(safe_get(pred_result, 'predicted_marks', 0.0), 0.0):.1f}%",
                     help="Predicted final exam marks computed via trained RandomForestRegressor."
                 )
-                m_info = pred_result.get("marks_result", {})
-                st.caption(f"Model: `{m_info.get('model_name', 'Regressor')}` | {m_info.get('message', '')}")
+                m_info = safe_dict(safe_get(pred_result, "marks_result", {}))
+                st.caption(f"Model: `{safe_get(m_info, 'model_name', 'Regressor')}` | {safe_get(m_info, 'message', '')}")
 
             with res_c2:
-                risk_tier = pred_result['risk_tier']
-                safe_risk = html.escape(str(risk_tier), quote=True)
+                risk_tier = str(safe_get(pred_result, "risk_tier", "Low Risk") or "Low Risk")
+                safe_risk = html.escape(risk_tier, quote=True)
                 color_hex = RISK_COLOR_MAP.get(risk_tier, "#3B82F6")
                 st.markdown(
                     f"<div style='background-color: {color_hex}20; border-left: 4px solid {color_hex}; padding: 10px; border-radius: 6px;'>"
@@ -324,19 +327,19 @@ def render_analytics_and_predictions_view(
                     f"</div>",
                     unsafe_allow_html=True
                 )
-                r_info = pred_result.get("risk_result", {})
-                st.caption(f"Model: `{r_info.get('model_name', 'Classifier')}` | {r_info.get('message', '')}")
+                r_info = safe_dict(safe_get(pred_result, "risk_result", {}))
+                st.caption(f"Model: `{safe_get(r_info, 'model_name', 'Classifier')}` | {safe_get(r_info, 'message', '')}")
 
             with res_c3:
-                archetype = pred_result['archetype_name']
-                cluster_id = pred_result['cluster_id']
+                archetype = str(safe_get(pred_result, "archetype_name", "Steady Core") or "Steady Core")
+                cluster_id = safe_get(pred_result, "cluster_id", 0)
                 st.metric(
                     f"Cohort Archetype (Cluster {cluster_id})",
                     archetype,
                     help="Behavioral grouping assigned via trained K-Means (k=3) clustering."
                 )
-                c_info = pred_result.get("cluster_result", {})
-                st.caption(f"Silhouette: `0.5478` | {c_info.get('message', '')}")
+                c_info = safe_dict(safe_get(pred_result, "cluster_result", {}))
+                st.caption(f"Silhouette: `0.5478` | {safe_get(c_info, 'message', '')}")
 
             # Risk Probability Distribution Breakdown
             st.markdown("##### 🎯 Multi-Tier Risk Confidence Distribution")
@@ -373,6 +376,7 @@ def render_analytics_and_predictions_view(
     # TAB 3: Cohort Risk Stratification & Batch ML Forecasting
     # -------------------------------------------------------------------------
     with tab_cohort_batch:
+      with tab_error_boundary("Cohort ML Predictions & Risk Matrix", context="ui.analytics.cohort_batch"):
         st.markdown("### ⚡ Cohort ML Predictions & Risk Matrix")
         if user_role == "Student":
             st.info(
@@ -457,18 +461,18 @@ def render_analytics_and_predictions_view(
                 "and Confusion Matrix analysis."
             )
 
-            all_artifacts = _get_cached_all_models()
-            r_art = all_artifacts.get("risk_model")
-            m_art = all_artifacts.get("marks_model")
+            all_artifacts = safe_dict(_get_cached_all_models())
+            r_art = safe_dict(safe_get(all_artifacts, "risk_model"))
+            m_art = safe_dict(safe_get(all_artifacts, "marks_model"))
 
             if r_art and "metrics" in r_art:
                 st.markdown("##### 🎯 Academic Risk Classification Model")
                 st.write(
-                    f"**Trained Architecture:** `{r_art.get('model_name', 'Classifier')}` | "
-                    f"**Training Timestamp:** `{r_art.get('trained_at', 'N/A')}`"
+                    f"**Trained Architecture:** `{safe_get(r_art, 'model_name', 'Classifier')}` | "
+                    f"**Training Timestamp:** `{safe_get(r_art, 'trained_at', 'N/A')}`"
                 )
 
-                rm = r_art["metrics"]
+                rm = safe_dict(safe_get(r_art, "metrics", {}))
                 m_c1, m_c2, m_c3, m_c4 = st.columns(4)
                 m_c1.metric("Overall Accuracy", f"{rm.get('accuracy', 0.0) * 100:.1f}%")
                 m_c2.metric("Weighted Recall", f"{rm.get('recall_weighted', 0.0) * 100:.1f}%")
@@ -502,7 +506,7 @@ def render_analytics_and_predictions_view(
                     f"**Training Timestamp:** `{m_art.get('trained_at', 'N/A')}`"
                 )
 
-                mm = m_art["metrics"]
+                mm = safe_dict(safe_get(m_art, "metrics", {}))
                 reg_c1, reg_c2, reg_c3 = st.columns(3)
                 reg_c1.metric("Test RMSE", f"{mm.get('test_rmse', 0.0):.2f}")
                 reg_c2.metric("Test MAE", f"{mm.get('test_mae', 0.0):.2f}")

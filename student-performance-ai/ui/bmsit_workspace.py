@@ -30,6 +30,7 @@ try:
         list_topics,
         record_quiz_attempt,
     )
+    from src.resilience import safe_dict, safe_float, safe_get, tab_error_boundary
     from src.security.rbac import PERM_MANAGE_ACADEMICS, PERM_SYSTEM_ADMIN, has_permission
     from src.study_materials import (
         ALLOWED_MATERIAL_TYPES,
@@ -50,6 +51,7 @@ except ImportError:
         list_topics,
         record_quiz_attempt,
     )
+    from resilience import safe_dict, safe_float, safe_get, tab_error_boundary
     from security.rbac import PERM_MANAGE_ACADEMICS, PERM_SYSTEM_ADMIN, has_permission
     from study_materials import (
         ALLOWED_MATERIAL_TYPES,
@@ -336,33 +338,39 @@ def _render_quiz_practice_tab(
 
     if submitted:
         elapsed = 0.0
-        if timed_mode and timer_key in st.session_state:
-            elapsed = round(max(0.0, time.time() - float(st.session_state[timer_key])), 1)
+        start_ts = st.session_state.get(timer_key)
+        if timed_mode and start_ts is not None:
+            elapsed = round(max(0.0, time.time() - safe_float(start_ts, time.time())), 1)
             st.session_state[timer_key] = time.time()
 
-        graded = grade_quiz_submission(questions, answers)
+        graded = safe_dict(grade_quiz_submission(questions, answers))
+        g_score = safe_float(safe_get(graded, "score", 0.0), 0.0)
+        g_max = safe_float(safe_get(graded, "max_score", 0.0), 0.0)
+        g_acc = safe_float(safe_get(graded, "accuracy_pct", 0.0), 0.0)
         record_quiz_attempt(
             student_id=student_id,
             mode=mode_sel,
             topic=topic_sel,
-            score=graded["score"],
-            max_score=graded["max_score"],
-            accuracy_pct=graded["accuracy_pct"],
+            score=g_score,
+            max_score=g_max,
+            accuracy_pct=g_acc,
             duration_sec=elapsed,
             db_path=db_path,
         )
         st.cache_data.clear()
 
         m1, m2, m3 = st.columns(3)
-        m1.metric("Score", f"{graded['score']:.0f} / {graded['max_score']:.0f}")
-        m2.metric("Accuracy", f"{graded['accuracy_pct']:.1f}%")
+        m1.metric("Score", f"{g_score:.0f} / {g_max:.0f}")
+        m2.metric("Accuracy", f"{g_acc:.1f}%")
         m3.metric("Elapsed Time", f"{elapsed:.1f}s" if timed_mode else "Untimed")
 
-        for item in graded["breakdown"]:
-            icon = "✅" if item["is_correct"] else "❌"
-            with st.expander(f"{icon} {item['topic']} — Your Answer: `{item['user_answer'] or 'Blank'}`", expanded=not item["is_correct"]):
-                st.write(f"**Correct Answer:** `{item['correct_answer']}`")
-                st.info(f"**Step-by-Step Solution:** {item['explanation']}")
+        for raw_item in (safe_get(graded, "breakdown", []) or []):
+            item = safe_dict(raw_item)
+            is_ok = bool(safe_get(item, "is_correct", False))
+            icon = "✅" if is_ok else "❌"
+            with st.expander(f"{icon} {safe_get(item, 'topic', 'Topic')} — Your Answer: `{safe_get(item, 'user_answer') or 'Blank'}`", expanded=not is_ok):
+                st.write(f"**Correct Answer:** `{safe_get(item, 'correct_answer', '')}`")
+                st.info(f"**Step-by-Step Solution:** {safe_get(item, 'explanation', '')}")
 
 
 def _render_progress_dashboard_tab(
@@ -376,14 +384,14 @@ def _render_progress_dashboard_tab(
     scoped_uid = None if user_role in ("Admin", "Teacher") else user_id
 
     materials = list_study_materials(db_path=db_path)
-    quiz_summary = get_quiz_progress_summary(student_id=scoped_sid, db_path=db_path)
+    quiz_summary = safe_dict(get_quiz_progress_summary(student_id=scoped_sid, db_path=db_path))
     attempts = list_quiz_attempts(student_id=scoped_sid, limit=50, db_path=db_path)
     snippets = list_code_snippets(user_id=scoped_uid, student_id=scoped_sid, db_path=db_path)
 
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("Study Materials Available", len(materials))
-    k2.metric("Quiz Attempts", quiz_summary["total_attempts"])
-    k3.metric("GATE Math Avg", f"{quiz_summary['gate_avg_pct']:.1f}%")
+    k2.metric("Quiz Attempts", safe_get(quiz_summary, "total_attempts", 0))
+    k3.metric("GATE Math Avg", f"{safe_float(safe_get(quiz_summary, 'gate_avg_pct', 0.0), 0.0):.1f}%")
     k4.metric("Saved Lab Snippets", len(snippets))
 
     if attempts:
@@ -511,23 +519,27 @@ def render_bmsit_study_workspace(
     ])
 
     with tab_repo:
-        _render_material_repository_tab(db_path=db_path)
+        with tab_error_boundary("Study Materials", context="ui.bmsit.materials"):
+            _render_material_repository_tab(db_path=db_path)
 
     with tab_quiz:
-        _render_quiz_practice_tab(db_path=db_path, student_id=student_id)
+        with tab_error_boundary("Lab & GATE Quizzes", context="ui.bmsit.quizzes"):
+            _render_quiz_practice_tab(db_path=db_path, student_id=student_id)
 
     with tab_code:
-        render_code_editor_view(
-            db_path=db_path,
-            user_id=user_id,
-            student_id=student_id,
-            user_role=user_role,
-        )
+        with tab_error_boundary("Practice & Code Lab", context="ui.bmsit.code_lab"):
+            render_code_editor_view(
+                db_path=db_path,
+                user_id=user_id,
+                student_id=student_id,
+                user_role=user_role,
+            )
 
     with tab_prog:
-        _render_progress_dashboard_tab(
-            db_path=db_path,
-            student_id=student_id,
-            user_id=user_id,
-            user_role=user_role,
-        )
+        with tab_error_boundary("Study Progress", context="ui.bmsit.progress"):
+            _render_progress_dashboard_tab(
+                db_path=db_path,
+                student_id=student_id,
+                user_id=user_id,
+                user_role=user_role,
+            )

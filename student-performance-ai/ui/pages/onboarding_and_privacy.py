@@ -146,13 +146,16 @@ def render_onboarding_guide(
     if sess_key not in st.session_state:
         st.session_state[sess_key] = get_onboarding_state(username, role=role, db_path=db_path)
 
-    state = st.session_state[sess_key]
+    state = st.session_state.get(sess_key)
+    if not isinstance(state, dict):
+        state = {"username": username, "role": role, "status": "pending", "current_step": 0}
+        st.session_state[sess_key] = state
     if state.get("status") in ("completed", "skipped"):
         return
 
     steps = get_onboarding_steps(role)
-    idx = min(max(0, int(state.get("current_step", 0))), len(steps) - 1)
-    step = steps[idx]
+    idx = min(max(0, int(state.get("current_step", 0) or 0)), len(steps) - 1)
+    step = steps[idx] if steps else {"title": "Welcome", "body": ""}
 
     with st.container(border=True):
         h_col, b_col = st.columns([3, 1])
@@ -164,8 +167,8 @@ def render_onboarding_guide(
         with b_col:
             st.markdown(status_chip("First-Time Guide", variant="brand"), unsafe_allow_html=True)
 
-        st.markdown(f"**{step['title']}**")
-        st.caption(step["body"])
+        st.markdown(f"**{step.get('title', '')}**")
+        st.caption(step.get("body", ""))
 
         c1, c2, c3, c4 = st.columns(4)
         with c1:

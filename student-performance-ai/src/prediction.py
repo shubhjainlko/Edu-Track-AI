@@ -679,18 +679,131 @@ def predict_batch(
 
     models = load_all_models(models_dir)
     res_df = df.copy()
+    batch_input = res_df.reset_index(drop=True).copy()
 
-    marks_list = []
-    risk_list = []
-    cluster_list = []
-    archetype_list = []
+    # Preserve exact row count across clean_academic_data deduplication and fill per-row defaults
+    defaults = {
+        "semester": 3,
+        "department": "Computer Science",
+        "subject": "General Coursework",
+        "weak_topic": "Core Fundamentals",
+        "attendance_pct": 75.0,
+        "study_hours_per_week": 12.0,
+        "assignment_avg": 65.0,
+        "quiz_avg": 65.0,
+        "historical_score": 65.0,
+    }
+    for col, default_val in defaults.items():
+        if col not in batch_input.columns or batch_input[col].isnull().all():
+            batch_input[col] = default_val
+        else:
+            missing_mask = batch_input[col].isna()
+            if missing_mask.any():
+                batch_input.loc[missing_mask, col] = default_val
 
-    for _, row in res_df.iterrows():
-        pred = predict_student_profile(row.to_dict(), all_models=models)
-        marks_list.append(pred["predicted_marks"])
-        risk_list.append(pred["risk_tier"])
-        cluster_list.append(pred["cluster_id"])
-        archetype_list.append(pred["archetype_name"])
+    batch_input["__batch_row_id__"] = np.arange(len(batch_input))
+    df_feat = _prepare_student_df(batch_input)
+    if "__batch_row_id__" in df_feat.columns:
+        df_feat = df_feat.drop(columns=["__batch_row_id__"])
+
+    if len(df_feat) != len(res_df):
+        marks_list = []
+        risk_list = []
+        cluster_list = []
+        archetype_list = []
+        for _, row in res_df.iterrows():
+            pred = predict_student_profile(row.to_dict(), all_models=models)
+            marks_list.append(pred["predicted_marks"])
+            risk_list.append(pred["risk_tier"])
+            cluster_list.append(pred["cluster_id"])
+            archetype_list.append(pred["archetype_name"])
+        res_df["predicted_marks"] = marks_list
+        res_df["risk_tier"] = risk_list
+        res_df["cluster_id"] = cluster_list
+        res_df["archetype_name"] = archetype_list
+        return res_df
+
+    # 1. Batch marks forecast
+    marks_artifact = models.get("marks_model")
+    marks_list: Optional[List[float]] = None
+    if marks_artifact is not None and "pipeline" in marks_artifact:
+        try:
+            raw_marks = marks_artifact["pipeline"].predict(df_feat)
+            marks_list = [round(max(0.0, min(100.0, float(v))), 2) for v in raw_marks]
+        except Exception as err:
+            logger.warning(f"Error during batch marks inference: {err}. Falling back to baseline heuristic.")
+    if marks_list is None:
+        a_col = pd.to_numeric(df_feat["assignment_avg"], errors="coerce").fillna(60.0) if "assignment_avg" in df_feat.columns else pd.Series(60.0, index=df_feat.index)
+        q_col = pd.to_numeric(df_feat["quiz_avg"], errors="coerce").fillna(60.0) if "quiz_avg" in df_feat.columns else pd.Series(60.0, index=df_feat.index)
+        h_col = pd.to_numeric(df_feat["historical_score"], errors="coerce").fillna(60.0) if "historical_score" in df_feat.columns else pd.Series(60.0, index=df_feat.index)
+        att_col = pd.to_numeric(df_feat["attendance_pct"], errors="coerce").fillna(75.0) if "attendance_pct" in df_feat.columns else pd.Series(75.0, index=df_feat.index)
+        raw_fb = 0.40 * a_col + 0.30 * q_col + 0.20 * h_col + 0.10 * (att_col * 0.8)
+        marks_list = [round(max(0.0, min(100.0, float(v))), 2) for v in raw_fb]
+
+    # 2. Batch risk tier classification
+    risk_artifact = models.get("risk_model")
+    risk_list: Optional[List[str]] = None
+    if risk_artifact is not None and "pipeline" in risk_artifact:
+        try:
+            raw_risk = risk_artifact["pipeline"].predict(df_feat)
+            risk_list = [str(v) for v in raw_risk]
+        except Exception as err:
+            logger.warning(f"Error during batch risk inference: {err}. Falling back to baseline heuristic.")
+    if risk_list is None:
+        att_col = pd.to_numeric(df_feat["attendance_pct"], errors="coerce").fillna(75.0) if "attendance_pct" in df_feat.columns else pd.Series(75.0, index=df_feat.index)
+        score_col = pd.to_numeric(df_feat["assignment_avg"], errors="coerce").fillna(60.0) if "assignment_avg" in df_feat.columns else pd.Series(60.0, index=df_feat.index)
+        risk_list = [
+            "High Risk" if (s < 50.0 or a < 70.0) else ("Medium Risk" if (s < 70.0 or a < 75.0) else "Low Risk")
+            for s, a in zip(score_col, att_col)
+        ]
+
+    # 3. Batch cohort clustering
+    df_cluster_feat = df_feat.copy()
+    if "final_exam_score" not in df_cluster_feat.columns or df_cluster_feat["final_exam_score"].isnull().all():
+        df_cluster_feat["final_exam_score"] = marks_list
+    else:
+        missing_fe = df_cluster_feat["final_exam_score"].isna()
+        if missing_fe.any():
+            df_cluster_feat.loc[missing_fe, "final_exam_score"] = pd.Series(marks_list, index=df_cluster_feat.index)[missing_fe]
+
+    cluster_artifact = models.get("cluster_model")
+    cluster_list: Optional[List[int]] = None
+    archetype_list: Optional[List[str]] = None
+    if cluster_artifact is not None and "pipeline" in cluster_artifact:
+        try:
+            feature_cols = cluster_artifact.get("feature_cols", [
+                "attendance_pct", "study_hours_per_week", "assignment_avg",
+                "quiz_avg", "historical_score", "final_exam_score"
+            ])
+            for c in feature_cols:
+                if c not in df_cluster_feat.columns:
+                    df_cluster_feat[c] = 65.0
+            raw_clusters = cluster_artifact["pipeline"].predict(df_cluster_feat[feature_cols].copy())
+            profiles = cluster_artifact.get("cluster_profiles", [])
+            arch_map = {
+                p.get("cluster"): p.get("archetype_name", f"Cluster {p.get('cluster')}")
+                for p in profiles
+                if isinstance(p, dict) and p.get("cluster") is not None
+            }
+            cluster_list = [int(c) for c in raw_clusters]
+            archetype_list = [arch_map.get(c, f"Cluster {c}") for c in cluster_list]
+        except Exception as err:
+            logger.warning(f"Error during batch cluster inference: {err}. Falling back to rule-based archetype.")
+    if cluster_list is None or archetype_list is None:
+        att_col = pd.to_numeric(df_cluster_feat["attendance_pct"], errors="coerce").fillna(75.0) if "attendance_pct" in df_cluster_feat.columns else pd.Series(75.0, index=df_cluster_feat.index)
+        score_col = pd.to_numeric(df_cluster_feat["final_exam_score"], errors="coerce").fillna(65.0) if "final_exam_score" in df_cluster_feat.columns else pd.Series(65.0, index=df_cluster_feat.index)
+        cluster_list = []
+        archetype_list = []
+        for s, a in zip(score_col, att_col):
+            if s < 50.0 or a < 70.0:
+                cluster_list.append(1)
+                archetype_list.append("At-Risk / High Vulnerability")
+            elif s >= 80.0 and a >= 85.0:
+                cluster_list.append(2)
+                archetype_list.append("Exemplary Achievers")
+            else:
+                cluster_list.append(0)
+                archetype_list.append("Moderate / Consistent")
 
     res_df["predicted_marks"] = marks_list
     res_df["risk_tier"] = risk_list

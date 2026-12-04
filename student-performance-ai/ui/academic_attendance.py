@@ -13,6 +13,7 @@ import streamlit as st
 import pandas as pd
 
 from src.db import get_db_path
+from src.resilience import tab_error_boundary
 from src.student_manager import get_all_students
 from src.academic_manager import (
     list_subjects,
@@ -59,6 +60,7 @@ def render_academic_attendance_tab() -> None:
     # SUB-TAB 1: Live Telemetry & Insights
     # -------------------------------------------------------------
     with sub_tab1:
+      with tab_error_boundary("Live Telemetry & Insights", context="ui.academic.live_telemetry"):
         st.subheader("📊 Live Student Academic & Attendance Telemetry")
 
         selected_student = st.selectbox(
@@ -178,6 +180,7 @@ def render_academic_attendance_tab() -> None:
     # SUB-TAB 2: Record Assessment Score
     # -------------------------------------------------------------
     with sub_tab2:
+      with tab_error_boundary("Record Assessment Score", context="ui.academic.record_assessment"):
         st.subheader("📝 Record Subject Marks / Topic Assessment")
         st.write("Log formative assessment scores to evaluate topic mastery and update predictive signals.")
 
@@ -234,6 +237,7 @@ def render_academic_attendance_tab() -> None:
     # SUB-TAB 3: Mark Session Attendance
     # -------------------------------------------------------------
     with sub_tab3:
+      with tab_error_boundary("Mark Session Attendance", context="ui.academic.mark_attendance"):
         st.subheader("📅 Log Daily & Session Attendance")
         st.write("Record student attendance compliance to track early-warning absenteeism triggers.")
 

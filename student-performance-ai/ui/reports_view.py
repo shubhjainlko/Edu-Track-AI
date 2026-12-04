@@ -12,6 +12,7 @@ import pandas as pd
 import streamlit as st
 
 from src.db import get_connection, get_db_path
+from src.resilience import safe_dict, safe_get, tab_error_boundary
 from src.student_manager import get_all_students
 from src.reports import (
     generate_student_report,
@@ -46,6 +47,15 @@ def _render_individual_student_report_section(
     user_role: str = "Teacher",
 ) -> None:
     """Isolated interactive fragment for individual student report preview and CSV export."""
+    with tab_error_boundary("Individual Student Report", context="ui.reports.individual_fragment"):
+        _render_individual_student_report_inner(students, db_path=db_path, user_role=user_role)
+
+
+def _render_individual_student_report_inner(
+    students: List[Dict[str, Any]],
+    db_path: Optional[Path] = None,
+    user_role: str = "Teacher",
+) -> None:
     st.markdown("#### 👤 Individual Student Diagnostic Report")
     st.caption("Deep-dive diagnostic summary covering attendance compliance, overall marks, strongest/weakest topics, and attention flags.")
 
@@ -185,6 +195,11 @@ def _render_individual_student_report_section(
 @st.fragment
 def _render_class_report_section(departments: List[str], db_path: Optional[Path] = None) -> None:
     """Isolated interactive fragment for class cohort report preview and CSV export."""
+    with tab_error_boundary("Class Cohort Report", context="ui.reports.class_fragment"):
+        _render_class_report_inner(departments, db_path=db_path)
+
+
+def _render_class_report_inner(departments: List[str], db_path: Optional[Path] = None) -> None:
     st.markdown("#### 👥 Class & Cohort Analytics Report")
     st.caption("Class-wide cohort performance, mean attendance, and prioritized at-risk student intervention list.")
 
@@ -245,6 +260,11 @@ def _render_class_report_section(departments: List[str], db_path: Optional[Path]
 @st.fragment
 def _render_semester_report_section(db_path: Optional[Path] = None) -> None:
     """Isolated interactive fragment for semester roll-up report preview and CSV export."""
+    with tab_error_boundary("Semester Roll-Up Report", context="ui.reports.semester_fragment"):
+        _render_semester_report_inner(db_path=db_path)
+
+
+def _render_semester_report_inner(db_path: Optional[Path] = None) -> None:
     st.markdown("#### 🏛️ Institution-Level Semester Roll-Up Report")
     st.caption("Aggregated institutional overview across academic departments, enrolled curriculum subjects, and total at-risk volume.")
 
@@ -347,10 +367,13 @@ def render_reports_and_export_view(
     ])
 
     with tab_individual:
-        _render_individual_student_report_section(students, db_path=resolved_db, user_role=user_role)
+        with tab_error_boundary("Individual Student Report", context="ui.reports.individual"):
+            _render_individual_student_report_section(students, db_path=resolved_db, user_role=user_role)
 
     with tab_class:
-        _render_class_report_section(departments, db_path=resolved_db)
+        with tab_error_boundary("Class Cohort Report", context="ui.reports.class"):
+            _render_class_report_section(departments, db_path=resolved_db)
 
     with tab_semester:
-        _render_semester_report_section(db_path=resolved_db)
+        with tab_error_boundary("Semester Roll-Up Report", context="ui.reports.semester"):
+            _render_semester_report_section(db_path=resolved_db)

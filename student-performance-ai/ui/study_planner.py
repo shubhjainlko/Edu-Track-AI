@@ -31,6 +31,7 @@ from src.recommendations import (
     build_recommendation_plan
 )
 from src.integrations.youtube_client import search_youtube_lessons
+from src.resilience import safe_dict, safe_float, safe_get, tab_error_boundary
 from ui.study_habits_widget import render_study_habit_widget
 
 
@@ -84,13 +85,13 @@ def render_study_planner_view(
             student_dict = student_row_matches.iloc[0].to_dict()
         else:
             student_dict = df_students.iloc[0].to_dict()
-            selected_student_id = student_dict["student_id"]
+            selected_student_id = safe_get(student_dict, "student_id", default_student_id)
     else:
         # Build student select list
         student_options = []
         id_index = 0
         for idx, (_, r) in enumerate(df_students.iterrows()):
-            s_id = r["student_id"]
+            s_id = r.get("student_id", "")
             s_name = r.get("name") or r.get("full_name") or "Student"
             student_options.append(f"{s_id} — {s_name}")
             if default_student_id and s_id == default_student_id:
@@ -101,18 +102,19 @@ def render_study_planner_view(
             student_options,
             index=id_index
         )
-        selected_student_id = sel_item.split(" — ")[0] if sel_item else df_students.iloc[0]["student_id"]
-        student_dict = df_students[df_students["student_id"] == selected_student_id].iloc[0].to_dict()
+        selected_student_id = sel_item.split(" — ")[0] if sel_item else safe_get(df_students.iloc[0].to_dict(), "student_id", "")
+        sel_matches = df_students[df_students["student_id"] == selected_student_id]
+        student_dict = sel_matches.iloc[0].to_dict() if not sel_matches.empty else df_students.iloc[0].to_dict()
 
     # Generate or retrieve recommendation plan
     with st.spinner("Compiling personalized recovery plan and diagnostic targets..."):
-        rec_plan = build_recommendation_plan(student_dict, target_horizon_weeks=2)
+        rec_plan = safe_dict(build_recommendation_plan(student_dict, target_horizon_weeks=2))
 
     # Student Header Banner
     st.markdown(
-        f"### 👤 Student: **{rec_plan.get('full_name', 'Student')}** (`{selected_student_id}`) "
-        f"| Department: `{student_dict.get('department', 'General')}` "
-        f"| Semester: `{student_dict.get('semester', 1)}`"
+        f"### 👤 Student: **{safe_get(rec_plan, 'full_name', 'Student')}** (`{selected_student_id}`) "
+        f"| Department: `{safe_get(student_dict, 'department', 'General') or 'General'}` "
+        f"| Semester: `{safe_get(student_dict, 'semester', 1) or 1}`"
     )
     st.caption(
         "💡 **Assistive Decision-Support Guidance:** Personalized learning plans, weakness diagnoses, "
@@ -122,10 +124,10 @@ def render_study_planner_view(
 
     # Core Telemetry KPI Row
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Attendance Rate", f"{student_dict.get('attendance_pct', 0.0):.1f}%")
-    k2.metric("Assignment Score", f"{student_dict.get('assignment_avg', 0.0):.1f}%")
-    k3.metric("Predicted Marks", f"{rec_plan.get('predicted_marks', 0.0):.1f}%")
-    priority_level = rec_plan.get("priority_level", "Medium")
+    k1.metric("Attendance Rate", f"{safe_float(safe_get(student_dict, 'attendance_pct', 0.0), 0.0):.1f}%")
+    k2.metric("Assignment Score", f"{safe_float(safe_get(student_dict, 'assignment_avg', 0.0), 0.0):.1f}%")
+    k3.metric("Predicted Marks", f"{safe_float(safe_get(rec_plan, 'predicted_marks', 0.0), 0.0):.1f}%")
+    priority_level = str(safe_get(rec_plan, "priority_level", "Medium") or "Medium")
     k4.metric("Support Priority", priority_level)
 
     st.info(rec_plan.get("executive_summary", ""))
@@ -143,6 +145,7 @@ def render_study_planner_view(
     # TAB 1: Diagnosed Weak Topics
     # -------------------------------------------------------------------------
     with t_weakness:
+      with tab_error_boundary("Diagnosed Weak Topics", context="ui.study_planner.weak_topics"):
         st.markdown("#### 🔍 Prioritized Conceptual Weaknesses")
         st.caption(
             "Identified using continuous assessment telemetry, low score thresholds (<50% High, <70% Medium), "
@@ -175,6 +178,7 @@ def render_study_planner_view(
     # TAB 2: Curated Practice & Video Lessons
     # -------------------------------------------------------------------------
     with t_resources:
+      with tab_error_boundary("Curated Practice & Video Lessons", context="ui.study_planner.resources"):
         st.markdown("#### 📚 Targeted Practice Questions & Video Lesson References")
         st.caption(
             "Tiered practice questions designed for progressive skill acquisition: "
@@ -234,6 +238,7 @@ def render_study_planner_view(
     # TAB 3: Daily Study Timetable
     # -------------------------------------------------------------------------
     with t_timetable:
+      with tab_error_boundary("Daily Study Timetable", context="ui.study_planner.timetable"):
         st.markdown("#### 📅 6-Day Structured Study Timetable")
         st.caption(
             "Scientifically balanced study distribution allocating 50% time to Concept Mastery, "
@@ -262,6 +267,7 @@ def render_study_planner_view(
     # TAB 4: Weekly Targets & Milestones
     # -------------------------------------------------------------------------
     with t_targets:
+      with tab_error_boundary("Weekly Targets & Milestones", context="ui.study_planner.targets"):
         st.markdown("#### 🎯 Quantitative Weekly Milestones")
         st.caption("Concrete, achievable milestones across a 2-week learning horizon to measure recovery.")
 
@@ -294,6 +300,7 @@ def render_study_planner_view(
     # TAB 5: Before / After Progress Comparison Tracker
     # -------------------------------------------------------------------------
     with t_tracker:
+      with tab_error_boundary("Before / After Progress Comparison", context="ui.study_planner.tracker"):
         st.markdown("#### 📊 Before vs. After Progress Comparison Tracker")
         st.caption(
             "Evaluate intervention efficacy by comparing pre-recommendation baseline metrics "
@@ -301,10 +308,15 @@ def render_study_planner_view(
         )
 
         # Baseline summary from student profile
-        baseline_avg_score = float(student_dict.get("final_exam_score") or student_dict.get("assignment_avg", 60.0))
-        baseline_att = float(student_dict.get("attendance_pct", 75.0))
-        baseline_predicted = float(rec_plan.get("predicted_marks", 60.0))
-        baseline_risk = str(rec_plan.get("priority_level", "Medium") + " Risk")
+        baseline_avg_score = safe_float(
+            safe_get(student_dict, "final_exam_score", None)
+            if safe_get(student_dict, "final_exam_score", None) is not None
+            else safe_get(student_dict, "assignment_avg", 60.0),
+            60.0,
+        )
+        baseline_att = safe_float(safe_get(student_dict, "attendance_pct", 75.0), 75.0)
+        baseline_predicted = safe_float(safe_get(rec_plan, "predicted_marks", 60.0), 60.0)
+        baseline_risk = f"{safe_get(rec_plan, 'priority_level', 'Medium') or 'Medium'} Risk"
 
         with st.expander("📝 Simulate Follow-Up / Re-Assessment Outcomes", expanded=True):
             st.write("Enter the student's post-intervention follow-up scores to compute progress trajectory:")
@@ -408,11 +420,13 @@ def render_study_planner_view(
     # -------------------------------------------------------------------------
     st.markdown("---")
     suggested_topic = None
-    if rec_plan.get("weak_topics"):
-        suggested_topic = rec_plan["weak_topics"][0].get("topic")
-    render_study_habit_widget(
-        student_id=selected_student_id,
-        weekly_target_minutes=600,
-        db_path=db_path,
-        default_topic=suggested_topic,
-    )
+    weak_list = safe_get(rec_plan, "weak_topics", []) or []
+    if weak_list:
+        suggested_topic = safe_get(weak_list[0], "topic")
+    with tab_error_boundary("Study Habit & Streak Check-In", context="ui.study_planner.study_habits"):
+        render_study_habit_widget(
+            student_id=selected_student_id,
+            weekly_target_minutes=600,
+            db_path=db_path,
+            default_topic=suggested_topic,
+        )

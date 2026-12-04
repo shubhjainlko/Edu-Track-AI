@@ -22,6 +22,7 @@ from src.interventions import (
     InterventionValidationError,
     InterventionNotFoundError,
 )
+from src.resilience import safe_dict, safe_get, tab_error_boundary
 from src.student_manager import get_all_students
 
 _STATUS_EMOJI = {
@@ -37,9 +38,12 @@ _STATUS_EMOJI = {
 def _render_status_update_card(record: Dict[str, Any], db_path: Optional[Union[str, Path]]) -> None:
     """
     Fragment: renders a single intervention card with an instant status-change selector.
-    Because this is decorated with @st.fragment, clicking 'Update' only reruns this
-    fragment scope—no full page reload.
     """
+    with tab_error_boundary("Intervention Status Card", context="ui.interventions.card"):
+        _render_status_update_card_inner(record, db_path)
+
+
+def _render_status_update_card_inner(record: Dict[str, Any], db_path: Optional[Union[str, Path]]) -> None:
     emoji = _STATUS_EMOJI.get(record["status"], "⚪")
     with st.container(border=True):
         hdr_col, badge_col = st.columns([6, 2])
@@ -145,6 +149,7 @@ def render_intervention_tracker_view(
     # TAB 1: Log a new intervention
     # -----------------------------------------------------------
     with tab_log:
+      with tab_error_boundary("Log New Intervention", context="ui.interventions.log"):
         st.markdown("#### Log a New Intervention")
 
         # Fetch student IDs for the selector
@@ -200,6 +205,7 @@ def render_intervention_tracker_view(
     # TAB 2: Browse & Manage existing interventions
     # -----------------------------------------------------------
     with tab_browse:
+      with tab_error_boundary("Browse & Manage Interventions", context="ui.interventions.browse"):
         st.markdown("#### Filter Interventions")
         fc1, fc2, fc3 = st.columns([2, 2, 2])
         with fc1:

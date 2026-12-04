@@ -12,6 +12,7 @@ import pandas as pd
 import streamlit as st
 
 from src.early_warning import detect_early_warnings, scan_cohort_early_warnings
+from src.resilience import safe_dict, safe_get, tab_error_boundary
 from src.student_manager import get_all_students
 
 
@@ -65,6 +66,7 @@ def render_early_warning_radar_view(
     tab_overview, tab_deepdive = st.tabs(["📊 Cohort Early-Warning Radar", "🔍 Student Velocity Deep-Dive"])
 
     with tab_overview:
+      with tab_error_boundary("Cohort Early-Warning Radar", context="ui.early_warning.overview"):
         filter_col1, filter_col2 = st.columns([1, 2])
         with filter_col1:
             level_filter = st.selectbox("Filter Alert Level", ["All Alerts", "Red (High Alert)", "Yellow (Warning)", "Green (Stable)"])
@@ -107,6 +109,7 @@ def render_early_warning_radar_view(
             st.success("No students match the current filter criteria.")
 
     with tab_deepdive:
+      with tab_error_boundary("Student Velocity Deep-Dive", context="ui.early_warning.deepdive"):
         st.markdown("#### Individual Student Telemetry & Formative Recommendations")
         stu_options = [f"{a['student_id']} - {a['student_name']} ({a['warning_level']})" for a in cohort_alerts]
         selected_option = st.selectbox("Select Student for Detailed Early-Warning Telemetry", stu_options)

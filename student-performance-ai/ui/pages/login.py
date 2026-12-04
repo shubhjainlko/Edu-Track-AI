@@ -115,10 +115,12 @@ def _audit_auth_event(
         pass
 
 try:
+    from src.resilience import safe_dict, safe_get, tab_error_boundary
     from ui.chatbot import render_role_chatbot
     from ui.components.primitives import info_callout, status_chip
     from ui.theme import brand_logo_svg, get_theme_mode, set_theme_mode
 except ImportError:
+    from resilience import safe_dict, safe_get, tab_error_boundary
     from chatbot import render_role_chatbot
     from components.primitives import info_callout, status_chip
     from theme import brand_logo_svg, get_theme_mode, set_theme_mode
@@ -223,22 +225,26 @@ def render_split_login_page(
             st.caption("Select your role and enter your institutional credentials.")
 
             st.session_state.setdefault("login_role_toggle", "Admin")
+            if st.session_state.get("login_role_toggle") not in _ROLE_META:
+                st.session_state["login_role_toggle"] = "Admin"
             t1, t2, t3 = st.columns(3)
             for col_w, label in ((t1, "Admin"), (t2, "Staff / Faculty"), (t3, "Student")):
                 with col_w:
                     if st.button(
                         label,
                         key=f"toggle_login_{label.replace(' ', '_').replace('/', '_')}",
-                        type="primary" if st.session_state["login_role_toggle"] == label else "secondary",
+                        type="primary" if st.session_state.get("login_role_toggle", "Admin") == label else "secondary",
                         use_container_width=True,
                     ):
                         st.session_state["login_role_toggle"] = label
                         st.rerun()
 
-            active_role = st.session_state["login_role_toggle"]
-            meta = _ROLE_META[active_role]
-            st.markdown(f"**{meta['heading']}**")
-            st.caption(meta["desc"])
+            active_role = st.session_state.get("login_role_toggle", "Admin")
+            if active_role not in _ROLE_META:
+                active_role = "Admin"
+            meta = _ROLE_META.get(active_role, _ROLE_META["Admin"])
+            st.markdown(f"**{meta.get('heading', 'Portal Sign In')}**")
+            st.caption(meta.get("desc", ""))
 
             page_lock_rem = get_login_lockout_remaining(st.session_state)
             if page_lock_rem > 0:
@@ -320,25 +326,29 @@ def render_split_login_page(
                                             f"Invalid email/username or password. "
                                             f"{attempts_left} attempt(s) remaining before a 3-minute lockout."
                                         )
-                                elif user["role"] not in meta["allowed"]:
-                                    _audit_auth_event(
-                                        "Unauthorized Role Login Attempt",
-                                        actor=str(user.get("username") or "unknown"),
-                                        target=f"{user['role']}->{active_role}",
-                                        db_path=db_path,
-                                    )
-                                    st.error(f"Account role '{user['role']}' is not authorized for {active_role}.")
                                 else:
-                                    clear_login_lockout(st.session_state, username=clean_ident)
-                                    _audit_auth_event(
-                                        "Login Success",
-                                        actor=str(user.get("username") or "unknown"),
-                                        target=str(user.get("role") or active_role),
-                                        db_path=db_path,
-                                    )
-                                    complete_login_fn(user)
-                                    st.toast(f"Signed in as {user['full_name']}", icon="✅")
-                                    st.rerun()
+                                    user_dict = safe_dict(user)
+                                    user_role = str(safe_get(user_dict, "role", "") or "")
+                                    if user_role not in meta.get("allowed", ()):
+                                        _audit_auth_event(
+                                            "Unauthorized Role Login Attempt",
+                                            actor=str(safe_get(user_dict, "username") or "unknown"),
+                                            target=f"{user_role or 'Unknown'}->{active_role}",
+                                            db_path=db_path,
+                                        )
+                                        st.error(f"Account role '{user_role or 'Unknown'}' is not authorized for {active_role}.")
+                                    else:
+                                        clear_login_lockout(st.session_state, username=clean_ident)
+                                        _audit_auth_event(
+                                            "Login Success",
+                                            actor=str(safe_get(user_dict, "username") or "unknown"),
+                                            target=str(user_role or active_role),
+                                            db_path=db_path,
+                                        )
+                                        complete_login_fn(user_dict)
+                                        disp_name = str(safe_get(user_dict, "full_name") or safe_get(user_dict, "username") or "User")
+                                        st.toast(f"Signed in as {disp_name}", icon="✅")
+                                        st.rerun()
 
             with st.expander("🔑 Local Demo Credentials (Localhost Only)", expanded=False):
                 st.caption(f"Email / Username: `{meta['demo_email']}` • Password: `{meta['demo_pwd']}`")
@@ -346,25 +356,27 @@ def render_split_login_page(
                     st.caption("High-Risk Student Demo (`STU216`): `ishaan.verma@edutrack.local` / `StudentPass@123`")
 
     with st.expander("💬 Portal Assistant (Pre-Login Help)", expanded=False):
-        render_role_chatbot(
-            scope_key="login",
-            title="Edu Track AI — Portal Assistant",
-            subtitle="Ask about login roles, capabilities, or how decision-support predictions work.",
-            system_instruction=(
-                "You are the Edu Track AI Portal Assistant on the public login page. "
-                "Explain role access (Admin, Staff/Faculty, Student) and human-in-the-loop principles. "
-                "Never reveal private student records or internal secrets."
-            ),
-            context_summary="Unauthenticated split login page with Admin, Staff/Faculty, and Student tabs.",
-            starter_prompts=[
-                "Which role should I log in with?",
-                "How does Edu Track AI use risk predictions?",
-            ],
-        )
+        with tab_error_boundary("Portal Assistant", context="ui.login.chatbot"):
+            render_role_chatbot(
+                scope_key="login",
+                title="Edu Track AI — Portal Assistant",
+                subtitle="Ask about login roles, capabilities, or how decision-support predictions work.",
+                system_instruction=(
+                    "You are the Edu Track AI Portal Assistant on the public login page. "
+                    "Explain role access (Admin, Staff/Faculty, Student) and human-in-the-loop principles. "
+                    "Never reveal private student records or internal secrets."
+                ),
+                context_summary="Unauthenticated split login page with Admin, Staff/Faculty, and Student tabs.",
+                starter_prompts=[
+                    "Which role should I log in with?",
+                    "How does Edu Track AI use risk predictions?",
+                ],
+            )
 
     with st.expander("🔒 Privacy Policy & Institutional Data Governance", expanded=False):
-        try:
-            from ui.pages.onboarding_and_privacy import render_privacy_policy_view
-        except ImportError:
-            from pages.onboarding_and_privacy import render_privacy_policy_view
-        render_privacy_policy_view(embedded=True)
+        with tab_error_boundary("Privacy Policy", context="ui.login.privacy"):
+            try:
+                from ui.pages.onboarding_and_privacy import render_privacy_policy_view
+            except ImportError:
+                from pages.onboarding_and_privacy import render_privacy_policy_view
+            render_privacy_policy_view(embedded=True)

@@ -16,6 +16,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 try:
+    from src.resilience import safe_dict, safe_get
     from src.code_runner import (
         STARTER_TEMPLATES,
         SUPPORTED_LANGUAGES,
@@ -26,6 +27,7 @@ try:
         save_code_snippet,
     )
 except ImportError:
+    from resilience import safe_dict, safe_get
     from code_runner import (
         STARTER_TEMPLATES,
         SUPPORTED_LANGUAGES,
@@ -68,22 +70,22 @@ def render_code_editor_view(
     with c_top2:
         sel_theme = st.selectbox("Editor Theme", list(_THEMES.keys()), key="ce_theme")
     with c_top3:
-        starter = STARTER_TEMPLATES[sel_lang]
+        starter = safe_dict(STARTER_TEMPLATES.get(sel_lang, {}))
         if st.button("Load Lab Starter Preset", use_container_width=True, key="ce_load_starter"):
-            st.session_state["ce_code_input"] = starter["code"]
-            st.session_state["ce_stdin_input"] = starter["stdin"]
-            st.session_state["ce_title_input"] = starter["title"]
-            st.session_state["ce_module_input"] = starter["module_or_lab"]
+            st.session_state["ce_code_input"] = safe_get(starter, "code", "")
+            st.session_state["ce_stdin_input"] = safe_get(starter, "stdin", "")
+            st.session_state["ce_title_input"] = safe_get(starter, "title", "")
+            st.session_state["ce_module_input"] = safe_get(starter, "module_or_lab", "")
             st.rerun()
 
     if "ce_code_input" not in st.session_state or st.session_state.get("ce_last_lang") != sel_lang:
-        st.session_state["ce_code_input"] = starter["code"]
-        st.session_state["ce_stdin_input"] = starter["stdin"]
-        st.session_state["ce_title_input"] = starter["title"]
-        st.session_state["ce_module_input"] = starter["module_or_lab"]
+        st.session_state["ce_code_input"] = safe_get(starter, "code", "")
+        st.session_state["ce_stdin_input"] = safe_get(starter, "stdin", "")
+        st.session_state["ce_title_input"] = safe_get(starter, "title", "")
+        st.session_state["ce_module_input"] = safe_get(starter, "module_or_lab", "")
         st.session_state["ce_last_lang"] = sel_lang
 
-    theme_cfg = _THEMES[sel_theme]
+    theme_cfg = safe_dict(_THEMES.get(sel_theme, _THEMES["VS Dark"]))
     st.markdown(
         f"""
         <style>
@@ -132,29 +134,30 @@ def render_code_editor_view(
         st.session_state["ce_last_tests"] = tc_results
 
     last_res = st.session_state.get("ce_last_result")
-    if last_res:
+    if isinstance(last_res, dict) and last_res:
         st.markdown("#### Console Output")
-        if last_res.get("status") == "preview_ready":
-            components.html(last_res.get("stdout", ""), height=180, scrolling=True)
-        elif last_res.get("ok"):
-            st.success(f"Completed (`{last_res.get('backend')}`)")
-            st.code(last_res.get("stdout") or "(no output)", language="text")
-        elif last_res.get("status") == "compiler_unavailable":
-            st.warning(last_res.get("stderr", "Compiler unavailable."))
+        if safe_get(last_res, "status") == "preview_ready":
+            components.html(safe_get(last_res, "stdout", "") or "", height=180, scrolling=True)
+        elif safe_get(last_res, "ok"):
+            st.success(f"Completed (`{safe_get(last_res, 'backend', 'local')}`)")
+            st.code(safe_get(last_res, "stdout") or "(no output)", language="text")
+        elif safe_get(last_res, "status") == "compiler_unavailable":
+            st.warning(safe_get(last_res, "stderr", "Compiler unavailable.") or "Compiler unavailable.")
         else:
-            st.error(f"Status: {last_res.get('status')} (`{last_res.get('backend')}`)")
-            if last_res.get("stderr"):
-                st.code(last_res["stderr"], language="text")
-            if last_res.get("stdout"):
-                st.code(last_res["stdout"], language="text")
+            st.error(f"Status: {safe_get(last_res, 'status', 'error')} (`{safe_get(last_res, 'backend', 'local')}`)")
+            if safe_get(last_res, "stderr"):
+                st.code(safe_get(last_res, "stderr", ""), language="text")
+            if safe_get(last_res, "stdout"):
+                st.code(safe_get(last_res, "stdout", ""), language="text")
 
     last_tests = st.session_state.get("ce_last_tests")
     if last_tests:
         st.markdown("#### Sample Test Case Results")
-        for tc in last_tests:
-            icon = "✅" if tc["passed"] else "❌"
+        for raw_tc in last_tests:
+            tc = safe_dict(raw_tc)
+            icon = "✅" if safe_get(tc, "passed", False) else "❌"
             st.write(
-                f"{icon} **{html.escape(str(tc['name']))}** — Expected: `{tc['expected']}` | Actual: `{tc['actual']}`"
+                f"{icon} **{html.escape(str(safe_get(tc, 'name', 'Test')))}** — Expected: `{safe_get(tc, 'expected', '')}` | Actual: `{safe_get(tc, 'actual', '')}`"
             )
 
     if save_clicked:

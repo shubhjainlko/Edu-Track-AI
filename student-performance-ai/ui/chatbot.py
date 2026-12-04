@@ -10,6 +10,7 @@ import streamlit as st
 
 from src.integrations.gemini_client import generate_assistant_reply, resolve_gemini_api_key
 from src.integrations.youtube_client import search_youtube_lessons
+from src.resilience import tab_error_boundary
 
 _VIDEO_KEYWORDS = (
     "video",
@@ -92,6 +93,29 @@ def render_role_chatbot(
     """
     Render an isolated, role-scoped Gemini chatbot card using @st.fragment.
     """
+    with tab_error_boundary(title or "AI Study Coach", context=f"ui.chatbot.{scope_key}"):
+        _render_role_chatbot_inner(
+            scope_key=scope_key,
+            title=title,
+            subtitle=subtitle,
+            system_instruction=system_instruction,
+            context_summary=context_summary,
+            starter_prompts=starter_prompts,
+            user_id=user_id,
+            enable_youtube_resources=enable_youtube_resources,
+        )
+
+
+def _render_role_chatbot_inner(
+    scope_key: str,
+    title: str,
+    subtitle: str,
+    system_instruction: str,
+    context_summary: str = "",
+    starter_prompts: Optional[List[str]] = None,
+    user_id: Optional[str] = None,
+    enable_youtube_resources: bool = False,
+) -> None:
     history_key = get_chatbot_session_key(scope_key, user_id=user_id)
     widget_id = history_key
     st.session_state.setdefault(history_key, [])
@@ -112,7 +136,7 @@ def render_role_chatbot(
             for idx, sp in enumerate(starter_prompts):
                 with p_cols[idx]:
                     if st.button(sp, key=f"starter_{widget_id}_{idx}", use_container_width=True):
-                        history = st.session_state[history_key]
+                        history = list(st.session_state.get(history_key) or [])
                         with st.spinner("Thinking..."):
                             eff_ctx, yt_items = _augment_with_youtube(sp, context_summary, enable_youtube_resources)
                             result = generate_assistant_reply(
@@ -121,22 +145,25 @@ def render_role_chatbot(
                                 history=history,
                                 context_summary=eff_ctx,
                             )
+                        reply_text = result.get("text", "") if isinstance(result, dict) else str(result or "")
                         history.append({"role": "user", "content": sp})
-                        history.append({"role": "assistant", "content": _format_reply_with_youtube(result["text"], yt_items)})
+                        history.append({"role": "assistant", "content": _format_reply_with_youtube(reply_text, yt_items)})
                         st.session_state[history_key] = history
                         st.rerun(scope="fragment")
 
         # Display conversation history
-        for msg in st.session_state[history_key]:
-            with st.chat_message(msg["role"]):
-                st.markdown(msg["content"])
+        for msg in (st.session_state.get(history_key) or []):
+            if not isinstance(msg, dict):
+                continue
+            with st.chat_message(msg.get("role", "assistant")):
+                st.markdown(msg.get("content", ""))
 
         user_msg = st.chat_input(
             f"Ask {title}...",
             key=f"in_{widget_id}",
         )
         if user_msg:
-            history = st.session_state[history_key]
+            history = list(st.session_state.get(history_key) or [])
             with st.spinner("Thinking..."):
                 eff_ctx, yt_items = _augment_with_youtube(user_msg, context_summary, enable_youtube_resources)
                 result = generate_assistant_reply(
@@ -145,7 +172,8 @@ def render_role_chatbot(
                     history=history,
                     context_summary=eff_ctx,
                 )
+            reply_text = result.get("text", "") if isinstance(result, dict) else str(result or "")
             history.append({"role": "user", "content": user_msg})
-            history.append({"role": "assistant", "content": _format_reply_with_youtube(result["text"], yt_items)})
+            history.append({"role": "assistant", "content": _format_reply_with_youtube(reply_text, yt_items)})
             st.session_state[history_key] = history
             st.rerun(scope="fragment")
