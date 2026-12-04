@@ -45,6 +45,7 @@ def test_cap_partition_policy_cp_vs_ap() -> None:
 
 
 def test_pool_config_and_deploy_artifacts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("sqlalchemy")
     """Verify SQLAlchemy pool config, SQLite engine creation, and LB/Locust artifacts."""
     monkeypatch.setenv("DB_POOL_SIZE", "8")
     monkeypatch.setenv("DB_MAX_OVERFLOW", "16")

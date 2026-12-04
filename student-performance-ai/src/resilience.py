@@ -151,3 +151,40 @@ def zero_error_boundary(
         return _wrapper
 
     return _decorator
+
+
+def render_tab_with_boundary(
+    tab_name: str,
+    render_fn: Callable[..., Any],
+    *args: Any,
+    warning_fn: Optional[Callable[[str], Any]] = None,
+    **kwargs: Any,
+) -> bool:
+    """
+    Execute a workspace tab render callable inside a per-tab exception boundary.
+
+    Returns True when rendering succeeds, or logs the exception safely, shows a
+    clean inline warning via `warning_fn`, and returns False on failure.
+    """
+    op_name = f"ui.tab.{str(tab_name or 'workspace').strip()}"
+    start = time.perf_counter()
+    try:
+        render_fn(*args, **kwargs)
+        record_latency(op_name, (time.perf_counter() - start) * 1000.0, ok=True)
+        return True
+    except Exception as exc:
+        if type(exc).__name__ in ("RerunException", "StopException", "ScriptControlException"):
+            raise
+        record_latency(op_name, (time.perf_counter() - start) * 1000.0, ok=False)
+        logger.warning("Tab boundary caught %s in '%s'", type(exc).__name__, tab_name)
+        if warning_fn is not None:
+            try:
+                from src.error_tracking import capture_exception
+                capture_exception(exc, source=op_name, severity="error", status_code=500)
+            except Exception:
+                pass
+            warning_fn(
+                f"⚠️ Unable to load **{tab_name}** cleanly right now. "
+                "Other workspace tabs remain available—please retry or switch tabs."
+            )
+        return False

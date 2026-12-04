@@ -13,6 +13,7 @@ import hmac
 import hashlib
 import secrets
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Union, Dict, Any, List, Tuple
 
@@ -49,8 +50,9 @@ ROLE_TEACHER = "Teacher"
 ROLE_STUDENT = "Student"
 ROLE_PARENT = "Parent"
 ROLE_GUARDIAN = "Guardian"
+ROLE_LEARNER = "Learner"
 
-VALID_ROLES = (ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT, ROLE_PARENT, ROLE_GUARDIAN)
+VALID_ROLES = (ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT, ROLE_PARENT, ROLE_GUARDIAN, ROLE_LEARNER)
 
 PERM_SYSTEM_ADMIN = "system_admin"
 PERM_MANAGE_USERS = "manage_users"
@@ -105,6 +107,9 @@ ROLE_PERMISSIONS: Dict[str, set[str]] = {
 DEFAULT_ADMIN_PASSWORD = os.getenv("EDUTRACK_ADMIN_PASSWORD", "Admin@EduTrack2026")
 DEFAULT_TEACHER_PASSWORD = os.getenv("EDUTRACK_TEACHER_PASSWORD", "Teacher@EduTrack2026")
 DEFAULT_STUDENT_PASSWORD = os.getenv("EDUTRACK_STUDENT_PASSWORD", "Student@EduTrack2026")
+DEFAULT_DEMO_LEARNER_EMAIL = "demo@edutrack.ai"
+DEFAULT_DEMO_LEARNER_PASSWORD = os.getenv("EDUTRACK_DEMO_LEARNER_PASSWORD", "Demo@1234")
+DEFAULT_CREATOR_EMAIL = "shubhjainlko@gmail.com"
 
 
 # =============================================================================
@@ -179,7 +184,7 @@ def verify_password(password: str, password_hash: str, salt: str) -> bool:
     if not password or not password_hash:
         return False
 
-    if str(password_hash).startswith("$argon2id$"):
+    if str(password_hash).startswith(("$argon2id$", "$scrypt_fallback$")):
         return verify_password_argon2(password, password_hash)
 
     if not salt:
@@ -741,3 +746,385 @@ def seed_default_users_if_empty(
         "user_count": len(created_users),
         "created_users": created_users
     }
+
+
+def seed_demo_learner_account(
+    db_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """
+    Idempotently seed the default demo learner account (demo@edutrack.ai)
+    into SQLite/PostgreSQL if it does not already exist.
+    """
+    resolved_path = get_db_path(db_path)
+    init_db(resolved_path)
+
+    with get_connection(resolved_path) as conn:
+        row = conn.execute(
+            "SELECT id, username, role, full_name, student_id, is_active FROM users WHERE username = ? LIMIT 1;",
+            (DEFAULT_DEMO_LEARNER_EMAIL,),
+        ).fetchone()
+
+    if row is not None:
+        user_dict = row_to_dict(row)
+        return {
+            "status": "already_exists",
+            "email": DEFAULT_DEMO_LEARNER_EMAIL,
+            "user": {
+                **user_dict,
+                "email": user_dict.get("username", DEFAULT_DEMO_LEARNER_EMAIL),
+                "role": ROLE_LEARNER,
+                "is_active": bool(user_dict.get("is_active", 1)),
+            },
+        }
+
+    created = register_email_learner(
+        full_name="Demo Learner",
+        email=DEFAULT_DEMO_LEARNER_EMAIL,
+        password=DEFAULT_DEMO_LEARNER_PASSWORD,
+        target_goal="Semester Exams",
+        db_path=resolved_path,
+    )
+    logger.info("Seeded default demo learner account (%s).", DEFAULT_DEMO_LEARNER_EMAIL)
+    return {
+        "status": "seeded",
+        "email": DEFAULT_DEMO_LEARNER_EMAIL,
+        "user": created,
+    }
+
+
+def validate_email_address(email: str) -> str:
+    """Validate and normalize an email address for personal study accounts."""
+    import re
+
+    cleaned = str(email or "").strip().lower()
+    if not cleaned or len(cleaned) > 254:
+        raise ValueError("Please enter a valid email address (e.g. you@example.com).")
+    if not re.match(r"^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$", cleaned):
+        raise ValueError("Please enter a valid email address (e.g. you@example.com).")
+    return cleaned
+
+
+def register_email_learner(
+    full_name: str,
+    email: str,
+    password: str,
+    target_goal: str = "Semester Exams",
+    db_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """
+    Register a new individual learner account using email + Argon2id password hashing,
+    preventing duplicate email registrations and initializing their personal study profile.
+    """
+    name_clean = str(full_name or "").strip()
+    if len(name_clean) < 2:
+        raise ValueError("Please enter your full name (at least 2 characters).")
+
+    email_clean = validate_email_address(email)
+    if not password or len(password) < 6 or len(password) > 128:
+        raise ValueError("Password must be between 6 and 128 characters long.")
+
+    resolved_path = get_db_path(db_path)
+    init_db(resolved_path)
+
+    with get_connection(resolved_path) as conn:
+        cur = conn.cursor()
+        exists = cur.execute("SELECT 1 FROM users WHERE username = ? LIMIT 1;", (email_clean,)).fetchone()
+        if exists is not None:
+            raise ValueError(
+                f"An account with '{email_clean}' already exists. Please sign in instead."
+            )
+
+        pwd_hash = hash_password_argon2(password)
+        salt_val = "argon2id" if pwd_hash.startswith("$argon2id$") else "scrypt_fallback"
+        stored_role = ROLE_LEARNER
+        try:
+            cur.execute(
+                """
+                INSERT INTO users (username, password_hash, salt, role, full_name, student_id, is_active)
+                VALUES (?, ?, ?, ?, ?, NULL, 1);
+                """,
+                (email_clean, pwd_hash, salt_val, stored_role, name_clean),
+            )
+        except Exception as exc:
+            if "check" not in str(exc).lower() and "role" not in str(exc).lower():
+                raise
+            stored_role = ROLE_STUDENT
+            cur.execute(
+                """
+                INSERT INTO users (username, password_hash, salt, role, full_name, student_id, is_active)
+                VALUES (?, ?, ?, ?, ?, NULL, 1);
+                """,
+                (email_clean, pwd_hash, salt_val, stored_role, name_clean),
+            )
+        uid = int(cur.lastrowid or 0)
+
+    try:
+        from src.learner_profile import get_or_create_learner_profile, upsert_learner_profile
+
+        prof = get_or_create_learner_profile(
+            profile_key=email_clean,
+            full_name=name_clean,
+            db_path=resolved_path,
+            seed_starter_subjects=True,
+        )
+        upsert_learner_profile(
+            profile_key=email_clean,
+            full_name=name_clean,
+            target_goal=str(target_goal or "Semester Exams").strip(),
+            target_deadline=str(prof.get("target_deadline") or ""),
+            daily_hours=float(prof.get("daily_hours") or 3.0),
+            preferred_window=str(prof.get("preferred_window") or "Evening"),
+            learning_pace=str(prof.get("learning_pace") or "Balanced"),
+            db_path=resolved_path,
+        )
+    except Exception:
+        pass
+
+    return {
+        "id": uid,
+        "username": email_clean,
+        "email": email_clean,
+        "role": ROLE_LEARNER,
+        "full_name": name_clean,
+        "student_id": None,
+        "is_active": True,
+    }
+
+
+def authenticate_email_learner(
+    email: str,
+    password: str,
+    db_path: Optional[Union[str, Path]] = None,
+    log_event: bool = True,
+) -> Optional[Dict[str, Any]]:
+    """Authenticate an individual learner by email and password (Argon2id verified)."""
+    if not email or not password or len(str(password)) > 128:
+        if log_event and email:
+            record_login_event(
+                email=str(email),
+                user_name="",
+                status="FAILED",
+                login_mode="email",
+                db_path=db_path,
+            )
+        return None
+    email_clean = str(email).strip().lower()
+    user = authenticate_user(email_clean, password, db_path=db_path)
+    if user is None:
+        if log_event:
+            record_login_event(
+                email=email_clean,
+                user_name="",
+                status="FAILED",
+                login_mode="email",
+                db_path=db_path,
+            )
+        return None
+    result = {
+        **user,
+        "email": user["username"],
+    }
+    if log_event:
+        record_login_event(
+            email=result["email"],
+            user_name=str(result.get("full_name") or ""),
+            status="SUCCESS",
+            login_mode="email",
+            db_path=db_path,
+        )
+    return result
+
+
+# =============================================================================
+# CREATOR-ONLY LOGIN ACTIVITY & AUDIT MONITOR HELPERS
+# =============================================================================
+
+def get_creator_email(secrets_obj: Optional[Any] = None) -> str:
+    """Resolve CREATOR_EMAIL from environment or Streamlit secrets, with safe default."""
+    env_val = str(os.getenv("CREATOR_EMAIL") or "").strip().lower()
+    if env_val:
+        return env_val
+
+    if secrets_obj is not None:
+        try:
+            sec_val = str(secrets_obj.get("CREATOR_EMAIL") or "").strip().lower()
+            if sec_val:
+                return sec_val
+        except Exception:
+            pass
+
+    try:
+        import streamlit as st
+
+        sec_val = str(st.secrets.get("CREATOR_EMAIL", "") or "").strip().lower()
+        if sec_val:
+            return sec_val
+    except Exception:
+        pass
+
+    return DEFAULT_CREATOR_EMAIL
+
+
+def is_creator_user(
+    user: Optional[Dict[str, Any]],
+    creator_email: Optional[str] = None,
+) -> bool:
+    """Return True iff the authenticated user's email matches CREATOR_EMAIL."""
+    if not isinstance(user, dict):
+        return False
+    if str(user.get("workspace_mode") or "").strip().lower() == "demo":
+        return False
+    user_email = str(user.get("email") or user.get("username") or "").strip().lower()
+    target = str(creator_email or get_creator_email()).strip().lower()
+    return bool(user_email and target and user_email == target)
+
+
+def record_login_event(
+    email: str,
+    user_name: str = "",
+    status: str = "SUCCESS",
+    login_mode: str = "email",
+    db_path: Optional[Union[str, Path]] = None,
+) -> int:
+    """Persist a login attempt (SUCCESS or FAILED) without storing any password."""
+    resolved_path = get_db_path(db_path)
+    init_db(resolved_path)
+
+    email_clean = str(email or "").strip().lower() or "unknown"
+    name_clean = str(user_name or "").strip()
+    status_clean = "SUCCESS" if str(status or "").strip().upper() == "SUCCESS" else "FAILED"
+    mode_clean = "demo" if str(login_mode or "").strip().lower() == "demo" else "email"
+    ts_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+    with get_connection(resolved_path) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO login_events (email, user_name, status, login_mode, logged_in_at)
+            VALUES (?, ?, ?, ?, ?);
+            """,
+            (email_clean, name_clean, status_clean, mode_clean, ts_utc),
+        )
+        return int(cur.lastrowid or 0)
+
+
+def list_login_events(
+    limit: int = 200,
+    status_filter: Optional[str] = None,
+    mode_filter: Optional[str] = None,
+    search_query: Optional[str] = None,
+    db_path: Optional[Union[str, Path]] = None,
+) -> List[Dict[str, Any]]:
+    """Return recent login events ordered newest-first with optional filters."""
+    resolved_path = get_db_path(db_path)
+    init_db(resolved_path)
+
+    clauses: List[str] = []
+    params: List[Any] = []
+
+    if status_filter and str(status_filter).upper() in ("SUCCESS", "FAILED"):
+        clauses.append("status = ?")
+        params.append(str(status_filter).upper())
+    if mode_filter and str(mode_filter).lower() in ("email", "demo"):
+        clauses.append("login_mode = ?")
+        params.append(str(mode_filter).lower())
+    if search_query and str(search_query).strip():
+        q = f"%{str(search_query).strip().lower()}%"
+        clauses.append("(LOWER(email) LIKE ? OR LOWER(user_name) LIKE ?)")
+        params.extend([q, q])
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    safe_limit = max(1, min(int(limit), 1000))
+    params.append(safe_limit)
+
+    with get_connection(resolved_path) as conn:
+        rows = conn.execute(
+            f"""
+            SELECT id, email, user_name, status, login_mode, logged_in_at
+            FROM login_events
+            {where_sql}
+            ORDER BY id DESC
+            LIMIT ?;
+            """,
+            tuple(params),
+        ).fetchall()
+    return rows_to_dicts(rows)
+
+
+def get_login_audit_summary(db_path: Optional[Union[str, Path]] = None) -> Dict[str, int]:
+    """Return summary counts for registered email accounts and today's logins."""
+    resolved_path = get_db_path(db_path)
+    init_db(resolved_path)
+    today_prefix = f"{datetime.now(timezone.utc).strftime('%Y-%m-%d')}%"
+
+    with get_connection(resolved_path) as conn:
+        reg_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM users WHERE username LIKE '%@%';"
+        ).fetchone()
+        today_ok = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM login_events WHERE status = 'SUCCESS' AND logged_in_at LIKE ?;",
+            (today_prefix,),
+        ).fetchone()
+        today_fail = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM login_events WHERE status = 'FAILED' AND logged_in_at LIKE ?;",
+            (today_prefix,),
+        ).fetchone()
+        total_row = conn.execute("SELECT COUNT(*) AS cnt FROM login_events;").fetchone()
+
+    return {
+        "total_registered_emails": int((reg_row["cnt"] if reg_row else 0) or 0),
+        "total_logins_today": int((today_ok["cnt"] if today_ok else 0) or 0),
+        "failed_logins_today": int((today_fail["cnt"] if today_fail else 0) or 0),
+        "total_events": int((total_row["cnt"] if total_row else 0) or 0),
+    }
+
+
+def authorize_email_account(
+    full_name: str,
+    email: str,
+    password: str,
+    target_goal: str = "Semester Exams",
+    db_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Create and authorize a new email learner account from Creator Monitor."""
+    return register_email_learner(
+        full_name=full_name,
+        email=email,
+        password=password,
+        target_goal=target_goal,
+        db_path=db_path,
+    )
+
+
+def build_nav_groups_for_user(
+    auth_user: Optional[Dict[str, Any]],
+    creator_email: Optional[str] = None,
+) -> List[Tuple[str, List[Tuple[str, str]]]]:
+    """Build sidebar navigation groups, appending Creator Monitor only for CREATOR_EMAIL."""
+    groups: List[Tuple[str, List[Tuple[str, str]]]] = [
+        (
+            "Daily Study Agent",
+            [
+                ("Today's Study Plan", "🏠"),
+                ("My Subjects & Weak Areas", "📚"),
+                ("Smart Timetable & Goals", "🗓️"),
+            ],
+        ),
+        (
+            "Practice & AI Coach",
+            [
+                ("Practice & Code Lab", "🧪"),
+                ("Personal AI Study Coach (Gemini)", "🤖"),
+            ],
+        ),
+    ]
+    if is_creator_user(auth_user, creator_email=creator_email):
+        groups.append(
+            (
+                "Creator Administration",
+                [
+                    ("Creator Monitor", "👑"),
+                ],
+            )
+        )
+    return groups

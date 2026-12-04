@@ -249,17 +249,52 @@ def load_cluster_model(models_dir: Optional[Union[str, Path]] = None) -> Optiona
     return None
 
 
-def load_all_models(models_dir: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
+import threading
+
+_MODEL_CACHE_LOCK = threading.Lock()
+_MODEL_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
+def clear_model_cache() -> None:
+    """Clear the process-wide loaded ML model cache."""
+    with _MODEL_CACHE_LOCK:
+        _MODEL_CACHE.clear()
+
+
+def load_all_models(
+    models_dir: Optional[Union[str, Path]] = None,
+    use_cache: bool = True,
+) -> Dict[str, Any]:
     """
     Load all available model artifacts and return a status inventory.
-
-    Args:
-        models_dir: Optional custom path to models directory.
-
-    Returns:
-        Dict[str, Any]: Dictionary containing loaded artifacts and availability status.
+    Uses a thread-safe process-wide cache by default so 1,000+ concurrent logins
+    share loaded ML artifacts in memory without redundant disk I/O.
     """
     target_dir = _resolve_models_dir(models_dir)
+    cache_key = str(target_dir.resolve())
+    if use_cache:
+        with _MODEL_CACHE_LOCK:
+            cached = _MODEL_CACHE.get(cache_key)
+            if cached is not None:
+                return cached
+            marks = load_marks_model(target_dir)
+            risk = load_risk_model(target_dir)
+            cluster = load_cluster_model(target_dir)
+            bundle = {
+                "marks_model": marks,
+                "risk_model": risk,
+                "cluster_model": cluster,
+                "models_dir": str(target_dir),
+                "status": {
+                    "marks_available": marks is not None,
+                    "risk_available": risk is not None,
+                    "cluster_available": cluster is not None,
+                    "all_available": marks is not None and risk is not None and cluster is not None
+                }
+            }
+            _MODEL_CACHE[cache_key] = bundle
+            return bundle
+
     marks = load_marks_model(target_dir)
     risk = load_risk_model(target_dir)
     cluster = load_cluster_model(target_dir)
@@ -390,6 +425,7 @@ def predict_marks(
     }
 
 
+
 def predict_risk(
     student_profile: Union[Dict[str, Any], pd.DataFrame, pd.Series],
     models_dir: Optional[Union[str, Path]] = None,
@@ -472,6 +508,7 @@ def predict_risk(
         "missing_features": bounds_info["missing_features"],
         "decision_support_note": DECISION_SUPPORT_NOTE
     }
+
 
 
 def predict_cluster(
@@ -579,6 +616,7 @@ def predict_cluster(
     }
 
 
+
 def predict_student_profile(
     student_profile: Union[Dict[str, Any], pd.DataFrame, pd.Series],
     models_dir: Optional[Union[str, Path]] = None,
@@ -657,6 +695,81 @@ def predict_student_profile(
         "cluster_result": cluster_res,
         "decision_support_note": DECISION_SUPPORT_NOTE
     }
+
+
+def predict_personal_readiness(
+    profile: Dict[str, Any],
+    subjects: List[Dict[str, Any]],
+    streak_days: int = 0,
+    quiz_accuracy_pct: Optional[float] = None,
+    models_dir: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """
+    Forecast personal academic readiness from an individual learner's subjects,
+    study consistency/streak, and practice quiz accuracy, with graceful heuristic
+    fallback when ML model artifacts are absent.
+    """
+    active = [s for s in subjects if str(s.get("status", "Active")) != "Paused"] or list(subjects)
+    avg_base = (
+        sum(float(s.get("baseline_score", 65.0)) for s in active) / len(active)
+        if active
+        else 65.0
+    )
+    daily_hours = float(profile.get("daily_hours", 3.0) or 3.0)
+    quiz_val = float(quiz_accuracy_pct) if quiz_accuracy_pct is not None else avg_base
+    consistency = min(98.0, max(55.0, 62.0 + daily_hours * 5.5 + min(max(0, int(streak_days)), 14) * 1.2))
+
+    proxy = {
+        "student_id": str(profile.get("profile_key", "local_learner")).upper(),
+        "full_name": str(profile.get("full_name", "Self-Directed Learner")),
+        "department": str(profile.get("target_goal", "Self-Study")),
+        "semester": 1,
+        "attendance_pct": round(consistency, 1),
+        "study_hours_per_week": round(daily_hours * 7.0, 1),
+        "assignment_avg": round(min(100.0, avg_base), 1),
+        "quiz_avg": round(min(100.0, quiz_val), 1),
+        "midterm_score": round(min(100.0, (avg_base * 0.7) + (quiz_val * 0.3)), 1),
+        "internal_marks": round(min(50.0, (avg_base / 100.0) * 45.0), 1),
+        "previous_gpa": round(min(10.0, max(4.0, avg_base / 10.0)), 2),
+        "lms_logins_per_week": int(min(35, max(3, round(daily_hours * 4)))),
+        "backlog_count": sum(1 for s in active if float(s.get("baseline_score", 65.0)) < 50.0),
+    }
+
+    try:
+        models = load_all_models(models_dir=models_dir)
+        has_ml = bool(models.get("status", {}).get("marks_available")) and bool(models.get("status", {}).get("risk_available"))
+    except Exception:
+        has_ml = False
+
+    if has_ml:
+        res = predict_student_profile(proxy, models_dir=models_dir)
+        res["forecast_source"] = "ml_models"
+        res["streak_days"] = int(max(0, streak_days))
+        res["quiz_accuracy_pct"] = round(quiz_val, 1)
+        return res
+
+    # Graceful heuristic fallback when ML artifacts are absent
+    streak_boost = min(6.0, max(0, int(streak_days)) * 0.5)
+    study_boost = min(8.0, max(0.0, (daily_hours - 2.0) * 1.8))
+    projected = max(0.0, min(100.0, round((avg_base * 0.65) + (quiz_val * 0.25) + (consistency * 0.10) + streak_boost + study_boost - 6.0, 1)))
+    risk_tier = "Low Risk" if projected >= 75.0 else ("Medium Risk" if projected >= 58.0 else "High Risk")
+    return {
+        "student_id": proxy["student_id"],
+        "name": proxy["full_name"],
+        "predicted_marks": projected,
+        "risk_tier": risk_tier,
+        "risk_probabilities": {"Low Risk": 0.7 if risk_tier == "Low Risk" else 0.2},
+        "cluster_id": 0,
+        "archetype_name": "Self-Directed Learner",
+        "confidence_level": "Heuristic",
+        "confidence_note": "Computed via personal study baseline, quiz accuracy, and streak fallback.",
+        "forecast_source": "heuristic_fallback",
+        "streak_days": int(max(0, streak_days)),
+        "quiz_accuracy_pct": round(quiz_val, 1),
+        "decision_support_note": DECISION_SUPPORT_NOTE,
+    }
+
+
 
 
 def predict_batch(

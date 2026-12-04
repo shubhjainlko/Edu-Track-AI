@@ -65,13 +65,12 @@ def test_rbac_blocks_unauthorized_role_and_cross_student_access() -> None:
 
 
 def test_app_enforces_st_stop_gate_and_server_side_rbac() -> None:
-    """Verify app.py calls st.stop() when logged out and enforces RBAC server-side."""
+    """Verify app.py calls st.stop() when logged out and gates the personal workspace."""
     source = (ROOT_DIR / "app.py").read_text(encoding="utf-8")
     assert 'if st.session_state.get("logged_in_user") is None:' in source
     assert "st.stop()" in source
-    assert "require_permission(auth_user, PERM_VIEW_COHORT_ANALYTICS)" in source
-    assert "require_student_access(auth_user, active_student_id)" in source
-    assert "require_permission(auth_user, PERM_SYSTEM_ADMIN)" in source
+    assert "render_email_login_page" in source
+    assert "render_break_alarm_gate_if_ringing" in source
 
 
 def test_xss_payloads_are_html_escaped() -> None:

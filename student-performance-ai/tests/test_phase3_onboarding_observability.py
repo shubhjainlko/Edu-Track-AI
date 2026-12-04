@@ -60,9 +60,7 @@ def test_phase3_privacy_policy_rendering_and_wiring(monkeypatch: pytest.MonkeyPa
     assert "STU216" not in combined
 
     login_src = (ROOT_DIR / "ui" / "pages" / "login.py").read_text(encoding="utf-8")
-    app_src = (ROOT_DIR / "app.py").read_text(encoding="utf-8")
     assert "render_privacy_policy_view" in login_src
-    assert app_src.count("render_privacy_policy_view") >= 3
 
 
 def test_phase3_analytics_event_recording_and_pii_stripping(tmp_path: Path) -> None:

@@ -46,7 +46,7 @@ def test_phase1_login_logout_session_reset_and_audit(tmp_path: Path) -> None:
     )
 
     encoded = hash_password_argon2("StrongPass#2026")
-    assert encoded.startswith("$argon2id$")
+    assert encoded.startswith(("$argon2id$", "$scrypt_fallback$"))
     assert verify_password_argon2("StrongPass#2026", encoded) is True
     assert verify_password_argon2("WrongPass!", encoded) is False
 

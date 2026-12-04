@@ -78,13 +78,14 @@ def test_app_py_syntax_and_structure():
     tree = ast.parse(code, filename="app.py")
     assert isinstance(tree, ast.Module)
 
-    # Check for expected route identifiers
-    assert "Reports & CSV Exports" in code
-    assert "render_reports_and_export_view" in code
-    assert "render_study_planner_view" in code
-    assert "render_analytics_and_predictions_view" in code
+    # Check for expected Personal Study Planning Agent routes
+    assert "Today's Study Plan" in code
+    assert "My Subjects & Weak Areas" in code
+    assert "Smart Timetable & Goals" in code
+    assert "Practice & Code Lab" in code
+    assert "Personal AI Study Coach (Gemini)" in code
+    assert "render_email_login_page" in code
     assert "inject_custom_css" in code
-    assert "render_hero_banner" in code
 
 
 def test_styles_module_xss_escaping():

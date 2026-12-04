@@ -30,6 +30,7 @@ def kpi_card(
     delta: Optional[str] = None,
     icon: str = "",
     trend: str = "neutral",
+    accent: Optional[str] = None,
 ) -> None:
     """Render an accessible KPI metric card with optional icon and directional delta."""
     t = get_tokens()
@@ -92,9 +93,10 @@ def risk_badge(level: str) -> str:
     )
 
 
-def status_chip(label: str, variant: str = "info") -> str:
+def status_chip(label: str, variant: str = "info", tone: Optional[str] = None) -> str:
     """Return a semantic status chip HTML span (`brand`, `success`, `warning`, `danger`, `info`) with icon + text."""
     t = get_tokens()
+    resolved_variant = str(tone or variant or "info")
     palette = {
         "brand": ("◆", t["brand_soft"], t["brand"]),
         "success": ("✓", t["success_soft"], t["success"]),
@@ -102,7 +104,7 @@ def status_chip(label: str, variant: str = "info") -> str:
         "danger": ("✕", t["danger_soft"], t["danger"]),
         "info": ("ℹ", t["info_soft"], t["info"]),
     }
-    icon, bg, fg = palette.get(variant, ("ℹ", t["info_soft"], t["info"]))
+    icon, bg, fg = palette.get(resolved_variant, ("ℹ", t["info_soft"], t["info"]))
     clean = str(label)
     return (
         f'<span class="edu-badge" style="background:{bg};color:{fg};border-color:{fg}33;">'
@@ -162,7 +164,7 @@ def empty_state(
     return False
 
 
-def info_callout(kind: str, text: str) -> None:
+def info_callout(kind: str, text: str, tone: Optional[str] = None) -> None:
     """Render a calm semantic callout (`info`, `success`, `warning`, `danger`)."""
     t = get_tokens()
     mapping = {
@@ -171,11 +173,17 @@ def info_callout(kind: str, text: str) -> None:
         "warning": ("⚠️", t["warning_soft"], t["warning"]),
         "danger": ("🚨", t["danger_soft"], t["danger"]),
     }
-    icon, bg, border = mapping.get(kind, mapping["info"])
+    if tone is not None and kind not in mapping:
+        resolved_kind = str(tone)
+        resolved_text = f"{kind} — {text}" if text else str(kind)
+    else:
+        resolved_kind = kind
+        resolved_text = str(text)
+    icon, bg, border = mapping.get(resolved_kind, mapping["info"])
     _render_html(
         f"""
         <div class="edu-callout" style="background:{bg};border-left-color:{border};color:var(--edu-text);">
-            <span aria-hidden="true">{icon}</span> {html.escape(str(text))}
+            <span aria-hidden="true">{icon}</span> {html.escape(resolved_text)}
         </div>
         """
     )

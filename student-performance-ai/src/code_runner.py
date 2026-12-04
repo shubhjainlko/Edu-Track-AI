@@ -20,8 +20,36 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
+from urllib.parse import urlparse
 
 import requests
+
+MAX_CODE_CHARS: int = 50_000
+MAX_STDIN_CHARS: int = 20_000
+
+_SAFE_ENV_KEYS = (
+    "PATH",
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "LANG",
+    "LC_ALL",
+)
+
+
+def _build_sandbox_env() -> Dict[str, str]:
+    """Build a minimal subprocess environment that strips all secrets and DB credentials."""
+    env: Dict[str, str] = {}
+    for key in _SAFE_ENV_KEYS:
+        val = os.environ.get(key)
+        if val:
+            env[key] = val
+    env["PYTHONNOUSERSITE"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
 
 try:
     from src.db import get_connection, init_db, row_to_dict, rows_to_dicts
@@ -170,6 +198,7 @@ def _run_python_code(code: str, stdin_text: str, timeout_sec: int = 5) -> Dict[s
                 text=True,
                 timeout=timeout_sec,
                 cwd=tmpdir,
+                env=_build_sandbox_env(),
             )
             return {
                 "ok": proc.returncode == 0,
@@ -232,6 +261,7 @@ def _run_compiled_local(language: str, code: str, stdin_text: str, timeout_sec: 
     if language == "java" and not shutil.which("java"):
         return None
 
+    sandbox_env = _build_sandbox_env()
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp_path = Path(tmpdir)
         try:
@@ -239,19 +269,40 @@ def _run_compiled_local(language: str, code: str, stdin_text: str, timeout_sec: 
                 src = tmp_path / ("main.c" if language == "c" else "main.cpp")
                 exe = tmp_path / ("main.exe" if os.name == "nt" else "main.out")
                 src.write_text(code, encoding="utf-8")
-                comp = subprocess.run([compiler, str(src), "-o", str(exe)], capture_output=True, text=True, timeout=10)
+                comp = subprocess.run(
+                    [compiler, str(src), "-o", str(exe)],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    env=sandbox_env,
+                )
                 if comp.returncode != 0:
                     return {"ok": False, "status": "compile_error", "stdout": "", "stderr": comp.stderr[:4000], "backend": compiler}
                 run_cmd = [str(exe)]
             else:
                 src = tmp_path / "Main.java"
                 src.write_text(code, encoding="utf-8")
-                comp = subprocess.run([compiler, str(src)], capture_output=True, text=True, timeout=10, cwd=tmpdir)
+                comp = subprocess.run(
+                    [compiler, str(src)],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    cwd=tmpdir,
+                    env=sandbox_env,
+                )
                 if comp.returncode != 0:
                     return {"ok": False, "status": "compile_error", "stdout": "", "stderr": comp.stderr[:4000], "backend": compiler}
                 run_cmd = ["java", "-cp", tmpdir, "Main"]
 
-            proc = subprocess.run(run_cmd, input=stdin_text, capture_output=True, text=True, timeout=timeout_sec, cwd=tmpdir)
+            proc = subprocess.run(
+                run_cmd,
+                input=stdin_text,
+                capture_output=True,
+                text=True,
+                timeout=timeout_sec,
+                cwd=tmpdir,
+                env=sandbox_env,
+            )
             return {
                 "ok": proc.returncode == 0,
                 "status": "completed" if proc.returncode == 0 else "runtime_error",
@@ -268,6 +319,9 @@ def _run_via_piston_if_configured(language: str, code: str, stdin_text: str) -> 
     piston_url = os.getenv("PISTON_API_URL", "").strip()
     if not piston_url:
         return None
+    parsed = urlparse(piston_url)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return {"ok": False, "status": "api_error", "stdout": "", "stderr": "Invalid PISTON_API_URL configuration.", "backend": "piston-api"}
     lang_map = {"c": ("c", "10.2.0"), "cpp": ("c++", "10.2.0"), "java": ("java", "15.0.2"), "python": ("python", "3.10.0")}
     lang_name, version = lang_map.get(language, (language, "*"))
     try:
@@ -286,15 +340,20 @@ def _run_via_piston_if_configured(language: str, code: str, stdin_text: str) -> 
             "backend": "piston-api",
         }
     except Exception as err:
-        return {"ok": False, "status": "api_error", "stdout": "", "stderr": f"External runner error: {err}", "backend": "piston-api"}
+        return {"ok": False, "status": "api_error", "stdout": "", "stderr": f"External runner error: {type(err).__name__}", "backend": "piston-api"}
 
 
 def execute_code(language: str, code: str, stdin_text: str = "") -> Dict[str, Any]:
     """Execute code in `language` safely or return structured fallback status."""
     lang = str(language or "python").strip().lower()
     src = str(code or "")
+    stdin_clean = str(stdin_text or "")
     if not src.strip():
         return {"ok": False, "status": "empty", "stdout": "", "stderr": "Code editor is empty.", "backend": "none"}
+    if len(src) > MAX_CODE_CHARS:
+        return {"ok": False, "status": "payload_too_large", "stdout": "", "stderr": f"Code exceeds {MAX_CODE_CHARS} character limit.", "backend": "none"}
+    if len(stdin_clean) > MAX_STDIN_CHARS:
+        return {"ok": False, "status": "payload_too_large", "stdout": "", "stderr": f"Input exceeds {MAX_STDIN_CHARS} character limit.", "backend": "none"}
 
     if lang == "python":
         return _run_python_code(src, stdin_text)

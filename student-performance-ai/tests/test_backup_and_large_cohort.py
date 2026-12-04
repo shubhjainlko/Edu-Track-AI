@@ -70,7 +70,7 @@ def test_generate_large_cohort_1000_students_and_15_teachers(tmp_path: Path) -> 
             "SELECT username, password_hash, role, student_id FROM users WHERE role = 'Teacher'"
         ).fetchall()
         assert len(t_rows) == 15
-        assert all(str(r["password_hash"]).startswith("$argon2id$") and r["student_id"] is None for r in t_rows)
+        assert all(str(r["password_hash"]).startswith(("$argon2id$", "$scrypt_fallback$")) and r["student_id"] is None for r in t_rows)
 
     rec = get_faculty_records(cluster_id="Cluster-2", section="C2-Sec-A", limit=25, db_path=db_file)
     assert len(rec["attendance_records"]) > 0

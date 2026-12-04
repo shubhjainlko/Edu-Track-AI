@@ -149,3 +149,92 @@ def render_role_chatbot(
             history.append({"role": "assistant", "content": _format_reply_with_youtube(result["text"], yt_items)})
             st.session_state[history_key] = history
             st.rerun(scope="fragment")
+
+
+PERSONAL_COACH_QUICK_ACTIONS: List[str] = [
+    "Build/adjust my study plan for today",
+    "Quiz me on my weakest topic",
+    "Explain this concept step-by-step",
+    "I fell behind schedule—replan my week",
+]
+
+
+def build_personal_coach_context(
+    profile: Dict[str, Any],
+    subjects: List[Dict[str, Any]],
+    todays_blocks: Optional[List[Dict[str, Any]]] = None,
+    recent_quiz_attempts: Optional[List[Dict[str, Any]]] = None,
+    days_remaining: Optional[int] = None,
+    recent_blockers: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    """Build a structured, secret-free learner context string for the 1-on-1 AI Study Coach."""
+    subj_lines = [
+        f"- {s.get('subject_name')}: {float(s.get('baseline_score', 0)):.0f}% -> {float(s.get('target_score', 85)):.0f}% "
+        f"(Priority {s.get('priority_weight', 3)}/5, Focus: {s.get('topic_focus') or 'Core'})"
+        for s in subjects[:8]
+    ]
+    weakest = sorted(subjects, key=lambda x: float(x.get("baseline_score", 100.0)))[:2]
+    weak_str = ", ".join(f"{w.get('subject_name')} ({w.get('topic_focus') or 'Core'})" for w in weakest) or "None"
+
+    plan_lines = [
+        f"- {b.get('time_range')}: {b.get('subject_name')} [{b.get('block_type')}] ({b.get('status')})"
+        for b in (todays_blocks or [])[:5]
+    ]
+    quiz_lines = [
+        f"- {q.get('topic')}: {float(q.get('pct', 0)):.0f}% ({q.get('mode', 'Practice')})"
+        for q in (recent_quiz_attempts or [])[:5]
+    ]
+
+    parts = [
+        f"Learner: {profile.get('full_name', 'Learner')} | Goal: {profile.get('target_goal', 'Self-Study')}",
+        f"Deadline: {profile.get('target_deadline') or 'Flexible'} ({days_remaining} days remaining)" if days_remaining is not None else f"Deadline: {profile.get('target_deadline') or 'Flexible'}",
+        f"Daily Budget: {profile.get('daily_hours', 3.0)} hrs in {profile.get('preferred_window', 'Evening')} ({profile.get('learning_pace', 'Balanced')} pace)",
+        f"Weakest Topics: {weak_str}",
+        "Subjects:\n" + ("\n".join(subj_lines) if subj_lines else "- None configured yet"),
+    ]
+    if plan_lines:
+        parts.append("Today's Study Plan:\n" + "\n".join(plan_lines))
+    if quiz_lines:
+        parts.append("Recent Quiz Attempts:\n" + "\n".join(quiz_lines))
+    if recent_blockers:
+        blocker_lines = [
+            f"- {b.get('log_date', '')}: {b.get('evening_blockers', '')} (Energy {b.get('energy_level', 3)}/5)"
+            for b in recent_blockers[:3]
+            if str(b.get("evening_blockers") or "").strip()
+        ]
+        if blocker_lines:
+            parts.append("Recent Evening Check-In Blockers:\n" + "\n".join(blocker_lines))
+    return "\n\n".join(parts)
+
+
+def render_personal_ai_study_coach(
+    profile: Dict[str, Any],
+    subjects: List[Dict[str, Any]],
+    todays_blocks: Optional[List[Dict[str, Any]]] = None,
+    recent_quiz_attempts: Optional[List[Dict[str, Any]]] = None,
+    days_remaining: Optional[int] = None,
+    recent_blockers: Optional[List[Dict[str, Any]]] = None,
+) -> None:
+    """Render the single personalized 1-on-1 Gemini AI Study Coach & Strategist."""
+    ctx = build_personal_coach_context(
+        profile=profile,
+        subjects=subjects,
+        todays_blocks=todays_blocks,
+        recent_quiz_attempts=recent_quiz_attempts,
+        days_remaining=days_remaining,
+        recent_blockers=recent_blockers,
+    )
+    render_role_chatbot(
+        scope_key="personal_coach",
+        user_id=str(profile.get("profile_key", "local_learner")),
+        title="AI Study Coach & Strategist",
+        subtitle="Grounded in your subjects, weak topics, deadlines, quiz scores, and today's schedule.",
+        system_instruction=(
+            "You are a 1-on-1 Personal AI Study Coach & Strategist for a self-directed learner. "
+            "Always ground your response in the learner's actual subjects, weak topics, upcoming deadline, "
+            "recent quiz results, and today's study blocks. Be encouraging, structured, and actionable."
+        ),
+        context_summary=ctx,
+        starter_prompts=PERSONAL_COACH_QUICK_ACTIONS,
+        enable_youtube_resources=True,
+    )

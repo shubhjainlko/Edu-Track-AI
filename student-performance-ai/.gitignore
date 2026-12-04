@@ -28,6 +28,8 @@ wheels/
 
 # Virtual Environments
 .venv/
+.venv_clean/
+*.venv*/
 venv/
 ENV/
 env/
@@ -53,6 +55,8 @@ test_*.db
 
 # Local SQLite Databases & Relational State (Privacy & Security)
 *.db
+*.db.bak
+*.bak
 *.db-journal
 *.db-wal
 *.db-shm
@@ -61,6 +65,8 @@ test_*.db
 edutrack.db
 dataset/*.db
 dataset/edutrack.db
+dataset/backups/
+dataset/uploads/
 
 # Sensitive Local Secrets & Environment Variables (No Plaintext Secrets)
 .env

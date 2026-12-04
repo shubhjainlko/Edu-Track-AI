@@ -111,8 +111,8 @@ def test_chatbot_session_keys_isolated_per_role() -> None:
 
 
 def test_app_wires_all_four_role_chatbots() -> None:
-    """Verify app.py and ui/pages wire login, faculty, student, and admin chatbot scopes."""
-    paths = [ROOT_DIR / "app.py", *(ROOT_DIR / "ui" / "pages").glob("*.py")]
+    """Verify ui/chatbot.py and ui/pages/personal_workspace.py wire the personal_coach Gemini scope."""
+    paths = [ROOT_DIR / "ui" / "chatbot.py", *(ROOT_DIR / "ui" / "pages").glob("*.py")]
     found_scopes: set[str] = set()
     for p in paths:
         tree = ast.parse(p.read_text(encoding="utf-8"))
@@ -122,4 +122,4 @@ def test_app_wires_all_four_role_chatbots() -> None:
                     if kw.arg == "scope_key" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
                         found_scopes.add(kw.value.value)
 
-    assert {"login", "faculty", "student", "admin"}.issubset(found_scopes)
+    assert "personal_coach" in found_scopes

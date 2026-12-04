@@ -86,6 +86,7 @@ def test_summary_report_html_escaping_and_csv_formula_sanitization() -> None:
 
 
 def test_sqlalchemy_dual_dialect_and_postgres_url_translation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("sqlalchemy")
     """Verify SQLAlchemy engine fallback to SQLite, postgres:// URL normalization, and SQL translation."""
     from src.db import _translate_sql_for_sa, get_sqlalchemy_engine, resolve_database_config
 
@@ -118,6 +119,7 @@ def test_sqlalchemy_dual_dialect_and_postgres_url_translation(tmp_path: Path, mo
 
 
 def test_cross_dialect_row_to_dict_and_cursor_compat(tmp_path: Path) -> None:
+    pytest.importorskip("sqlalchemy")
     """Verify row_to_dict, rows_to_dicts, _CompatRow, _SQLAlchemyCompatCursor, and COALESCE translation."""
     import sqlite3
     from sqlalchemy import create_engine
@@ -207,6 +209,7 @@ def test_cross_dialect_row_to_dict_and_cursor_compat(tmp_path: Path) -> None:
 
 
 def test_rows_to_dicts_sa_results_connections_and_integrity_errors(tmp_path: Path) -> None:
+    pytest.importorskip("sqlalchemy")
     """Verify rows_to_dicts on SQLAlchemy Result/RowMapping/connections and PG/SQLite unique errors."""
     import sqlite3
     from sqlalchemy import create_engine, text

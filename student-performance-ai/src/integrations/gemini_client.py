@@ -205,3 +205,202 @@ def generate_assistant_reply(
             ),
             "source": "fallback",
         }
+
+
+MAX_DOC_EXTRACT_BYTES: int = 15 * 1024 * 1024
+
+
+def extract_text_from_document_bytes(
+    file_name: str,
+    raw_bytes: bytes,
+    max_bytes: int = MAX_DOC_EXTRACT_BYTES,
+) -> str:
+    """
+    Safely extract text from uploaded `.pdf`, `.txt`, or `.md` bytes with size validation
+    and graceful fallback when `pypdf` / `pdfplumber` is not installed.
+    """
+    import io
+    import re
+
+    if not isinstance(raw_bytes, (bytes, bytearray)) or len(raw_bytes) == 0:
+        raise ValueError("Uploaded file is empty.")
+    if len(raw_bytes) > max_bytes:
+        raise ValueError(f"File exceeds maximum size limit ({round(max_bytes / (1024 * 1024), 1)} MB).")
+
+    ext = Path(str(file_name or "")).suffix.lower()
+    data = bytes(raw_bytes)
+    if ext in (".txt", ".md", ".csv"):
+        return data.decode("utf-8", errors="replace").strip()
+
+    if ext == ".pdf":
+        # 1. Try pypdf
+        try:
+            from pypdf import PdfReader  # type: ignore
+
+            reader = PdfReader(io.BytesIO(data))
+            pages = [p.extract_text() or "" for p in reader.pages]
+            joined = "\n".join(pages).strip()
+            if joined:
+                return joined
+        except Exception:
+            pass
+
+        # 2. Try pdfplumber
+        try:
+            import pdfplumber  # type: ignore
+
+            with pdfplumber.open(io.BytesIO(data)) as pdf:
+                pages = [p.extract_text() or "" for p in pdf.pages]
+            joined = "\n".join(pages).strip()
+            if joined:
+                return joined
+        except Exception:
+            pass
+
+        # 3. Graceful pure-Python fallback: extract readable text strings from PDF content
+        decoded = data.decode("latin-1", errors="ignore")
+        paren_chunks = re.findall(r"\(([^()]{3,200})\)", decoded)
+        if paren_chunks:
+            cleaned = "\n".join(c.strip() for c in paren_chunks if any(ch.isalpha() for ch in c))
+            if cleaned.strip():
+                return cleaned[:15000]
+        plain_lines = [ln.strip() for ln in decoded.splitlines() if sum(ch.isalnum() or ch.isspace() for ch in ln) > len(ln) * 0.7]
+        return "\n".join(l for l in plain_lines if l and not l.startswith("%PDF"))[:15000]
+
+    raise ValueError(f"Unsupported document format '{ext or '(none)'}'. Expected .pdf, .txt, or .md.")
+
+
+def _parse_json_array_from_reply(reply_text: str) -> Optional[List[Dict[str, Any]]]:
+    """Extract a JSON array of dicts from a Gemini markdown or raw JSON reply."""
+    import json
+    import re
+
+    txt = str(reply_text or "").strip()
+    if not txt:
+        return None
+    fenced = re.search(r"```(?:json)?\s*(\[[\s\S]*?\])\s*```", txt)
+    candidate = fenced.group(1) if fenced else txt
+    if not candidate.startswith("["):
+        bracket = re.search(r"\[[\s\S]*\]", candidate)
+        if not bracket:
+            return None
+        candidate = bracket.group(0)
+    try:
+        parsed = json.loads(candidate)
+        if isinstance(parsed, list):
+            return [item for item in parsed if isinstance(item, dict)]
+    except Exception:
+        return None
+    return None
+
+
+def extract_topic_plan_from_text(
+    text: str,
+    subject_hint: str = "General",
+    client_factory: Optional[Callable[[str], Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Extract key chapters/topics with estimated hours and priority weights (1-5)
+    from syllabus/lecture text using Gemini (or deterministic offline fallback).
+    """
+    clean_text = str(text or "").strip()[:12000]
+    subj = str(subject_hint or "General").strip() or "General"
+    if not clean_text:
+        return {"source": "fallback", "topics": []}
+
+    prompt = (
+        f"Extract 3 to 6 key study chapters/topics for '{subj}' from the following notes/syllabus. "
+        "Return ONLY a JSON array of objects with keys: "
+        "'subject_name' (string), 'topic_focus' (string), 'estimated_hours' (number 1-20), 'priority_weight' (integer 1-5).\n\n"
+        f"Notes:\n{clean_text[:6000]}"
+    )
+    res = generate_assistant_reply(
+        prompt=prompt,
+        system_instruction="You are a structured academic syllabus parser. Output valid JSON arrays only.",
+        client_factory=client_factory,
+    )
+    if res.get("ok"):
+        parsed = _parse_json_array_from_reply(res.get("text", ""))
+        if parsed:
+            topics = []
+            for item in parsed[:6]:
+                topics.append(
+                    {
+                        "subject_name": str(item.get("subject_name") or subj).strip()[:80],
+                        "topic_focus": str(item.get("topic_focus") or "Core Concepts").strip()[:120],
+                        "estimated_hours": max(1.0, min(40.0, float(item.get("estimated_hours") or 4.0))),
+                        "priority_weight": max(1, min(5, int(item.get("priority_weight") or 4))),
+                    }
+                )
+            return {"source": "gemini", "topics": topics}
+
+    # Deterministic offline fallback: parse headings / bullet lines
+    raw_lines = [ln.strip(" -*•#\t") for ln in clean_text.splitlines() if len(ln.strip(" -*•#\t")) >= 4]
+    picked = raw_lines[:5] if raw_lines else [f"{subj} Core Foundations"]
+    topics = []
+    for idx, line in enumerate(picked):
+        topics.append(
+            {
+                "subject_name": f"{subj}: {line[:42]}" if len(picked) > 1 else subj,
+                "topic_focus": line[:100],
+                "estimated_hours": round(3.0 + (idx % 3) * 1.5, 1),
+                "priority_weight": 5 if idx == 0 else (4 if idx <= 2 else 3),
+            }
+        )
+    return {"source": "fallback", "topics": topics}
+
+
+def generate_flashcards_from_text(
+    text: str,
+    subject_hint: str = "General",
+    count: int = 10,
+    client_factory: Optional[Callable[[str], Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Generate 8-12 active-recall Q&A flashcards from study text using Gemini
+    (or deterministic offline Q&A extraction fallback).
+    """
+    clean_text = str(text or "").strip()[:12000]
+    subj = str(subject_hint or "General").strip() or "General"
+    target_n = max(8, min(12, int(count)))
+
+    prompt = (
+        f"Create {target_n} concise active-recall Q&A flashcards for '{subj}' from the following notes. "
+        "Return ONLY a JSON array of objects with keys 'question' and 'answer'.\n\n"
+        f"Notes:\n{clean_text[:6000]}"
+    )
+    res = generate_assistant_reply(
+        prompt=prompt,
+        system_instruction="You are an active-recall flashcard generator. Output valid JSON arrays only.",
+        client_factory=client_factory,
+    )
+    if res.get("ok"):
+        parsed = _parse_json_array_from_reply(res.get("text", ""))
+        if parsed:
+            cards = [
+                {
+                    "subject_name": subj,
+                    "question": str(c.get("question") or "").strip()[:240],
+                    "answer": str(c.get("answer") or "").strip()[:360],
+                }
+                for c in parsed[:12]
+                if str(c.get("question") or "").strip() and str(c.get("answer") or "").strip()
+            ]
+            if cards:
+                return {"source": "gemini", "flashcards": cards}
+
+    # Deterministic offline fallback: produce 8-12 Q&A cards from lines/sentences
+    sentences = [s.strip(" -*•#\t") for s in clean_text.replace("\n", ". ").split(".") if len(s.strip()) >= 8]
+    if not sentences:
+        sentences = [f"Key principles and problem-solving patterns in {subj}"]
+    cards: List[Dict[str, str]] = []
+    for idx in range(target_n):
+        src_line = sentences[idx % len(sentences)][:180]
+        cards.append(
+            {
+                "subject_name": subj,
+                "question": f"[{subj}] Card {idx + 1}: Explain the key idea behind '{src_line[:65]}'?",
+                "answer": src_line,
+            }
+        )
+    return {"source": "fallback", "flashcards": cards}

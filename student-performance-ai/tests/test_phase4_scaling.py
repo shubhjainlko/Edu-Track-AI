@@ -59,6 +59,7 @@ def test_partition_ddl_generation() -> None:
 
 
 def test_sharding_and_replica_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("sqlalchemy")
     """Verify logical shard key routing, shard engine fallback, and replica metadata."""
     assert resolve_shard_key("Cluster-1") == "shard_1"
     assert resolve_shard_key("Cluster-5") == "shard_5"

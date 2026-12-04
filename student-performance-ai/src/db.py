@@ -12,12 +12,16 @@ import sqlite3
 from collections.abc import Iterable, Mapping, Sequence as ABCSequence
 from contextlib import contextmanager
 from pathlib import Path
+import threading
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Type, Union
 from urllib.parse import urlparse
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "dataset" / "edutrack.db"
 _ENGINE_CACHE: Dict[str, Any] = {}
 _INITIALIZED_PG_URLS: set[str] = set()
+_INITIALIZED_SQLITE_PATHS: set[str] = set()
+_WAL_INITIALIZED_SQLITE: set[str] = set()
+_INIT_DB_LOCK = threading.Lock()
 
 
 def get_integrity_error_types() -> Tuple[Type[BaseException], ...]:
@@ -76,6 +80,20 @@ def _load_dotenv_if_available() -> None:
         pass
 
 
+def _normalize_database_url(raw_url: str) -> str:
+    """Normalize PostgreSQL connection URLs for SQLAlchemy and validate scheme."""
+    cleaned = str(raw_url or "").strip()
+    parsed = urlparse(cleaned)
+    scheme = (parsed.scheme or "").lower()
+    if not scheme.startswith("postgres"):
+        raise ValueError("READ_DATABASE_URL must use a PostgreSQL scheme.")
+    if cleaned.startswith("postgres://"):
+        return "postgresql+psycopg2://" + cleaned[len("postgres://"):]
+    if cleaned.startswith("postgresql://"):
+        return "postgresql+psycopg2://" + cleaned[len("postgresql://"):]
+    return cleaned
+
+
 def resolve_database_config(custom_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
     """
     Resolve database backend configuration from `DATABASE_URL` (env / `.env` / `st.secrets`)
@@ -127,11 +145,11 @@ def resolve_database_config(custom_path: Optional[Union[str, Path]] = None) -> D
 
 
 def get_pool_config() -> Dict[str, Any]:
-    """Return SQLAlchemy connection pool settings from environment variables."""
+    """Return SQLAlchemy connection pool settings tuned for high-concurrency traffic."""
     return {
         "pool_pre_ping": True,
-        "pool_size": max(1, int(os.getenv("DB_POOL_SIZE", "5"))),
-        "max_overflow": max(0, int(os.getenv("DB_MAX_OVERFLOW", "10"))),
+        "pool_size": max(1, int(os.getenv("DB_POOL_SIZE", "20"))),
+        "max_overflow": max(0, int(os.getenv("DB_MAX_OVERFLOW", "40"))),
         "pool_timeout": max(5, int(os.getenv("DB_POOL_TIMEOUT", "30"))),
         "pool_recycle": max(60, int(os.getenv("DB_POOL_RECYCLE", "1800"))),
     }
@@ -587,9 +605,17 @@ def get_connection(db_path: Optional[Union[str, Path]] = DEFAULT_DB_PATH) -> Ite
         return
 
     resolved_path = get_db_path(db_path)
-    conn = sqlite3.connect(resolved_path)
+    conn = sqlite3.connect(resolved_path, timeout=30.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA busy_timeout = 15000;")
+    if str(resolved_path) not in _WAL_INITIALIZED_SQLITE:
+        try:
+            conn.execute("PRAGMA journal_mode = WAL;")
+            conn.execute("PRAGMA synchronous = NORMAL;")
+        except sqlite3.Error:
+            pass
+        _WAL_INITIALIZED_SQLITE.add(str(resolved_path))
     try:
         yield conn
         conn.commit()
@@ -660,10 +686,14 @@ def init_db(db_path: Optional[Union[str, Path]] = DEFAULT_DB_PATH, force: bool =
     cfg = resolve_database_config(custom_path=db_path)
     is_pg = cfg["backend"] == "postgresql"
     sa_url = str(cfg.get("sqlalchemy_url", ""))
-    if is_pg and not force and sa_url in _INITIALIZED_PG_URLS:
-        return
-    pk_def = "SERIAL PRIMARY KEY" if is_pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
-    real_type = "DOUBLE PRECISION" if is_pg else "REAL"
+    sqlite_key = str(get_db_path(db_path))
+    with _INIT_DB_LOCK:
+        if is_pg and not force and sa_url in _INITIALIZED_PG_URLS:
+            return
+        if not is_pg and not force and sqlite_key in _INITIALIZED_SQLITE_PATHS:
+            return
+        pk_def = "SERIAL PRIMARY KEY" if is_pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
+        real_type = "DOUBLE PRECISION" if is_pg else "REAL"
 
     with get_connection(db_path) as conn:
         if not is_pg:
@@ -974,6 +1004,197 @@ def init_db(db_path: Optional[Union[str, Path]] = DEFAULT_DB_PATH, force: bool =
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_student_goals_student ON student_goals(student_id);")
 
+        # 8g. Individual Learner Profile & Personal Subjects (Personalized AI Study Planning Agent)
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS learner_profile (
+                id {pk_def},
+                profile_key TEXT NOT NULL UNIQUE,
+                full_name TEXT NOT NULL DEFAULT 'Self-Directed Learner',
+                target_goal TEXT NOT NULL DEFAULT 'Semester Exams',
+                target_deadline TEXT DEFAULT '',
+                daily_hours REAL NOT NULL DEFAULT 3.0,
+                preferred_window TEXT NOT NULL DEFAULT 'Evening'
+                    CHECK (preferred_window IN ('Morning', 'Afternoon', 'Evening', 'Night')),
+                learning_pace TEXT NOT NULL DEFAULT 'Balanced'
+                    CHECK (learning_pace IN ('Steady', 'Balanced', 'Intensive')),
+                weekly_goal_note TEXT DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_learner_profile_key ON learner_profile(profile_key);")
+
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS personal_subjects (
+                id {pk_def},
+                profile_key TEXT NOT NULL,
+                subject_name TEXT NOT NULL,
+                topic_focus TEXT DEFAULT '',
+                baseline_score REAL NOT NULL DEFAULT 65.0,
+                target_score REAL NOT NULL DEFAULT 85.0,
+                priority_weight INTEGER NOT NULL DEFAULT 3 CHECK (priority_weight BETWEEN 1 AND 5),
+                hours_completed REAL NOT NULL DEFAULT 0.0,
+                status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Mastered', 'Paused')),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(profile_key, subject_name)
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_personal_subjects_key ON personal_subjects(profile_key);")
+
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS study_blocks (
+                id {pk_def},
+                profile_key TEXT NOT NULL,
+                scheduled_date TEXT NOT NULL,
+                time_range TEXT NOT NULL,
+                subject_name TEXT NOT NULL,
+                topic_focus TEXT DEFAULT '',
+                block_type TEXT NOT NULL DEFAULT 'Deep Work'
+                    CHECK (block_type IN ('Deep Work', 'Active Recall / Quiz', 'Spaced Review')),
+                duration_mins INTEGER NOT NULL DEFAULT 45,
+                priority_boost INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'Pending'
+                    CHECK (status IN ('Pending', 'Completed', 'Rescheduled', 'NeedPractice')),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_study_blocks_key_date ON study_blocks(profile_key, scheduled_date);")
+
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS flashcards (
+                id {pk_def},
+                profile_key TEXT NOT NULL,
+                material_id INTEGER,
+                subject_name TEXT NOT NULL,
+                question TEXT NOT NULL,
+                answer TEXT NOT NULL,
+                mastered INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_flashcards_profile ON flashcards(profile_key);")
+
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS mistake_notebook (
+                id {pk_def},
+                user_id TEXT NOT NULL,
+                subject TEXT NOT NULL DEFAULT 'General',
+                topic TEXT NOT NULL DEFAULT '',
+                question_text TEXT NOT NULL,
+                user_answer TEXT DEFAULT '',
+                correct_answer TEXT NOT NULL,
+                explanation TEXT DEFAULT '',
+                mastery_box INTEGER NOT NULL DEFAULT 1 CHECK (mastery_box BETWEEN 1 AND 4),
+                next_review_date TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_mistake_notebook_due ON mistake_notebook(user_id, next_review_date);")
+
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS xp_events (
+                id {pk_def},
+                user_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                xp_points INTEGER NOT NULL,
+                description TEXT DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_xp_events_user ON xp_events(user_id);")
+
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS daily_reflections (
+                id {pk_def},
+                user_email TEXT NOT NULL,
+                log_date TEXT NOT NULL,
+                morning_top3 TEXT DEFAULT '',
+                energy_level INTEGER NOT NULL DEFAULT 3 CHECK (energy_level BETWEEN 1 AND 5),
+                evening_wins TEXT DEFAULT '',
+                evening_blockers TEXT DEFAULT '',
+                target_hit INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(user_email, log_date)
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_daily_reflections_user_date ON daily_reflections(user_email, log_date);")
+
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS video_study_notes (
+                id {pk_def},
+                user_email TEXT NOT NULL,
+                subject TEXT NOT NULL DEFAULT 'General',
+                topic TEXT DEFAULT '',
+                video_id TEXT NOT NULL,
+                video_title TEXT NOT NULL DEFAULT '',
+                watched INTEGER NOT NULL DEFAULT 0,
+                notes TEXT DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(user_email, video_id)
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_video_study_notes_user ON video_study_notes(user_email, subject);")
+
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS mock_exam_results (
+                id {pk_def},
+                user_email TEXT NOT NULL,
+                subjects_json TEXT NOT NULL DEFAULT '[]',
+                duration_label TEXT NOT NULL,
+                duration_seconds INTEGER NOT NULL,
+                elapsed_seconds INTEGER NOT NULL DEFAULT 0,
+                total_questions INTEGER NOT NULL,
+                correct_count INTEGER NOT NULL,
+                overall_pct REAL NOT NULL,
+                sec_per_question REAL NOT NULL DEFAULT 0.0,
+                section_breakdown_json TEXT NOT NULL DEFAULT '{{}}',
+                auto_submitted INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_mock_exam_user ON mock_exam_results(user_email);")
+
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS subject_topics (
+                id {pk_def},
+                user_email TEXT NOT NULL,
+                subject_name TEXT NOT NULL,
+                topic_name TEXT NOT NULL,
+                order_index INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL DEFAULT 'Not Started'
+                    CHECK (status IN ('Not Started', 'In Progress', 'Needs Revision', 'Mastered')),
+                mastery_score REAL NOT NULL DEFAULT 50.0,
+                est_hours_remaining REAL NOT NULL DEFAULT 2.0,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(user_email, subject_name, topic_name)
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_subject_topics_user_subj ON subject_topics(user_email, subject_name);")
+
         # Safe additive migration for interventions effectiveness columns on existing DBs
         if is_pg:
             conn.execute("ALTER TABLE interventions ADD COLUMN IF NOT EXISTS helped_status TEXT NOT NULL DEFAULT 'Pending';")
@@ -1047,6 +1268,22 @@ def init_db(db_path: Optional[Union[str, Path]] = DEFAULT_DB_PATH, force: bool =
         conn.execute("CREATE INDEX IF NOT EXISTS idx_code_snippets_user ON code_snippets(user_id);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_code_snippets_student ON code_snippets(student_id);")
 
+        # 12. Login Events Audit table (Creator Monitor)
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS login_events (
+                id {pk_def},
+                email TEXT NOT NULL,
+                user_name TEXT DEFAULT '',
+                status TEXT NOT NULL CHECK(status IN ('SUCCESS', 'FAILED')),
+                login_mode TEXT NOT NULL CHECK(login_mode IN ('email', 'demo')),
+                logged_in_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_login_events_email ON login_events(email);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_login_events_time ON login_events(logged_in_at);")
+
         # Safe idempotent column migrations for existing databases
         if is_pg:
             stu_cols = {
@@ -1076,6 +1313,8 @@ def init_db(db_path: Optional[Union[str, Path]] = DEFAULT_DB_PATH, force: bool =
 
     if is_pg and sa_url:
         _INITIALIZED_PG_URLS.add(sa_url)
+    elif not is_pg:
+        _INITIALIZED_SQLITE_PATHS.add(sqlite_key)
 
 
 def log_audit_event(

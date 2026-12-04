@@ -9,27 +9,45 @@ Provides:
   or privilege/role changes.
 """
 
+import hashlib
+import hmac
 import json
+import os
 import secrets
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Protocol
 
-from argon2 import PasswordHasher, Type
-from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+try:
+    from argon2 import PasswordHasher, Type
+    from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+    _ARGON2_AVAILABLE = True
+except ImportError:
+    PasswordHasher = None  # type: ignore[assignment,misc]
+    Type = None  # type: ignore[assignment,misc]
+    InvalidHashError = ValueError  # type: ignore[assignment,misc]
+    VerificationError = ValueError  # type: ignore[assignment,misc]
+    VerifyMismatchError = ValueError  # type: ignore[assignment,misc]
+    _ARGON2_AVAILABLE = False
 
 
 @dataclass(frozen=True)
 class PasswordHasherConfig:
-    """OWASP-aligned Argon2id configuration."""
-    time_cost: int = 3
-    memory_cost: int = 65536  # 64 MiB
-    parallelism: int = 4
+    """OWASP-aligned high-concurrency Argon2id configuration (19 MiB)."""
+    time_cost: int = 2
+    memory_cost: int = 19456  # 19 MiB
+    parallelism: int = 1
     hash_len: int = 32
     salt_len: int = 16
 
 
-def _build_hasher(config: Optional[PasswordHasherConfig] = None) -> PasswordHasher:
+_ARGON2_SEMAPHORE = threading.BoundedSemaphore(value=max(4, min(32, (os.cpu_count() or 4) * 2)))
+
+
+def _build_hasher(config: Optional[PasswordHasherConfig] = None) -> Any:
+    if not _ARGON2_AVAILABLE or PasswordHasher is None or Type is None:
+        return None
     cfg = config or PasswordHasherConfig()
     return PasswordHasher(
         time_cost=cfg.time_cost,
@@ -44,15 +62,31 @@ def _build_hasher(config: Optional[PasswordHasherConfig] = None) -> PasswordHash
 _DEFAULT_HASHER = _build_hasher()
 
 
+def _scrypt_fallback_hash(password: str, salt_hex: Optional[str] = None) -> str:
+    salt_bytes = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+    dk = hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt_bytes,
+        n=16384,
+        r=8,
+        p=1,
+        dklen=32,
+    )
+    return f"$scrypt_fallback${salt_bytes.hex()}${dk.hex()}"
+
+
 def hash_password_argon2(
     password: str,
     config: Optional[PasswordHasherConfig] = None,
 ) -> str:
-    """Hash a plaintext password using Argon2id (Type.ID)."""
+    """Hash a plaintext password using Argon2id (or scrypt fallback when argon2-cffi is absent)."""
     if not isinstance(password, str) or not password:
         raise ValueError("Password must be a non-empty string.")
     hasher = _DEFAULT_HASHER if config is None else _build_hasher(config)
-    return hasher.hash(password)
+    if hasher is None:
+        return _scrypt_fallback_hash(password)
+    with _ARGON2_SEMAPHORE:
+        return hasher.hash(password)
 
 
 def verify_password_argon2(
@@ -61,14 +95,28 @@ def verify_password_argon2(
     config: Optional[PasswordHasherConfig] = None,
 ) -> bool:
     """
-    Verify a plaintext password against an Argon2id encoded hash.
-    Catches VerifyMismatchError / VerificationError / InvalidHashError cleanly.
+    Verify a plaintext password against an Argon2id or scrypt fallback hash.
+    Catches missing-argon2 or mismatch errors cleanly without crashing.
     """
     if not isinstance(password, str) or not password or not isinstance(encoded_hash, str) or not encoded_hash:
         return False
+    if encoded_hash.startswith("$scrypt_fallback$"):
+        parts = encoded_hash.split("$")
+        if len(parts) != 4:
+            return False
+        _, _, salt_hex, _ = parts
+        try:
+            candidate = _scrypt_fallback_hash(password, salt_hex=salt_hex)
+            return hmac.compare_digest(candidate, encoded_hash)
+        except Exception:
+            return False
+
     hasher = _DEFAULT_HASHER if config is None else _build_hasher(config)
+    if hasher is None:
+        return False
     try:
-        return bool(hasher.verify(encoded_hash, password))
+        with _ARGON2_SEMAPHORE:
+            return bool(hasher.verify(encoded_hash, password))
     except (VerifyMismatchError, VerificationError, InvalidHashError):
         return False
 
@@ -77,10 +125,14 @@ def needs_rehash_argon2(
     encoded_hash: str,
     config: Optional[PasswordHasherConfig] = None,
 ) -> bool:
-    """Return True if the stored Argon2id hash should be re-hashed with updated parameters."""
+    """Return True if the stored hash should be re-hashed with updated parameters."""
     if not isinstance(encoded_hash, str) or not encoded_hash:
         return True
     hasher = _DEFAULT_HASHER if config is None else _build_hasher(config)
+    if hasher is None:
+        return False
+    if encoded_hash.startswith("$scrypt_fallback$"):
+        return True
     try:
         return bool(hasher.check_needs_rehash(encoded_hash))
     except InvalidHashError:

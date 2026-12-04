@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 
 import pytest
+alembic = pytest.importorskip("alembic")
+pytest.importorskip("sqlalchemy")
 from alembic import command
 from alembic.config import Config
 

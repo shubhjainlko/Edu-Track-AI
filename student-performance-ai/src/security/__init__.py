@@ -8,17 +8,21 @@ Includes:
 - api_keys: Hashed API key lifecycle, scope enforcement, and rate limiting
 """
 
-from src.security.auth import (
-    PasswordHasherConfig,
-    hash_password_argon2,
-    verify_password_argon2,
-    needs_rehash_argon2,
-    SessionStore,
-    InMemorySessionStore,
-    RedisSessionStore,
-    SessionManager,
-    build_session_cookie_attributes,
-)
+try:
+    from src.security.auth import (
+        PasswordHasherConfig,
+        hash_password_argon2,
+        verify_password_argon2,
+        needs_rehash_argon2,
+        SessionStore,
+        InMemorySessionStore,
+        RedisSessionStore,
+        SessionManager,
+        build_session_cookie_attributes,
+    )
+except ImportError:
+    pass
+
 from src.security.rbac import (
     PermissionDeniedError,
     has_permission,
@@ -27,15 +31,19 @@ from src.security.rbac import (
     require_student_access,
     filter_authorized_students,
 )
-from src.security.crypto import (
-    CryptoError,
-    KeyProvider,
-    EnvMasterKeyProvider,
-    EphemeralKeyProvider,
-    encrypt_aes_gcm,
-    decrypt_aes_gcm,
-    FieldEncryptor,
-)
+
+try:
+    from src.security.crypto import (
+        CryptoError,
+        KeyProvider,
+        EnvMasterKeyProvider,
+        EphemeralKeyProvider,
+        encrypt_aes_gcm,
+        decrypt_aes_gcm,
+        FieldEncryptor,
+    )
+except ImportError:
+    pass
 from src.security.api_keys import (
     APIKeyError,
     InvalidAPIKeyError,

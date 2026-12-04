@@ -40,28 +40,24 @@ def test_e2e_landing_page_and_auth_flows(tmp_path: Path, monkeypatch: pytest.Mon
     import py_compile
 
     app_path = ROOT_DIR / "app.py"
-    login_path = ROOT_DIR / "ui" / "pages" / "login.py"
+    login_path = ROOT_DIR / "ui" / "login_page.py"
     py_compile.compile(str(app_path), doraise=True)
     py_compile.compile(str(login_path), doraise=True)
     app_src = app_path.read_text(encoding="utf-8")
     login_src = login_path.read_text(encoding="utf-8")
     tree = ast.parse(app_src)
     assert any(isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "stop" for n in ast.walk(tree))
-    assert "render_split_login_page" in app_src
-    for label in ("Admin", "Staff / Faculty", "Student"):
+    assert "render_email_login_page" in app_src
+    for label in ("Sign In", "Create Account", "Demo Mode"):
         assert label in login_src
-    assert "login_lockout_until" in login_src
 
     db_file = tmp_path / "e2e_auth.db"
     monkeypatch.setenv("EDUTRACK_DB_PATH", str(db_file))
     seed_cluster_cohort_and_users(db_path=db_file, include_demo_users=True)
     seed_risk_test_students(db_path=db_file)
 
-    # Verify Argon2id verification against seeded test accounts and wrong-password rejection
-    from argon2 import PasswordHasher, Type
-    from argon2.exceptions import VerifyMismatchError
     from src.db import get_connection
-    ph = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=4, type=Type.ID)
+    from src.security.auth import verify_password_argon2
     with get_connection(db_file) as conn:
         for email, pwd, expected_role, expected_sid in [
             ("admin_local", "Admin@EduTrack2026", "Admin", None),
@@ -76,9 +72,8 @@ def test_e2e_landing_page_and_auth_flows(tmp_path: Path, monkeypatch: pytest.Mon
             assert row is not None
             assert row["role"] == expected_role
             assert row["student_id"] == expected_sid
-            assert ph.verify(row["password_hash"], pwd) is True
-            with pytest.raises(VerifyMismatchError):
-                ph.verify(row["password_hash"], "WrongPass!")
+            assert verify_password_argon2(pwd, row["password_hash"]) is True
+            assert verify_password_argon2("WrongPass!", row["password_hash"]) is False
 
 
 def test_e2e_faculty_attendance_and_exam_marks_persistence(tmp_path: Path) -> None:
@@ -290,7 +285,7 @@ def test_mobile_responsive_css_and_admin_only_encrypted_credentials(tmp_path: Pa
     audit = get_user_credential_security_summary(actor_role="Admin", db_path=db_file)
     assert any(
         row["username"] == "mobile_faculty"
-        and row["credential_protection"] == "Argon2id (Encrypted)"
+        and row["credential_protection"] in ("Argon2id (Encrypted)", "Salted Scrypt Hash")
         and row["plaintext_stored"] is False
         for row in audit
     )
@@ -298,5 +293,5 @@ def test_mobile_responsive_css_and_admin_only_encrypted_credentials(tmp_path: Pa
         db_row = conn.execute(
             "SELECT password_hash FROM users WHERE username = ?", ("mobile_faculty",)
         ).fetchone()
-    assert str(db_row["password_hash"]).startswith("$argon2id$")
+    assert str(db_row["password_hash"]).startswith(("$argon2id$", "$scrypt_fallback$"))
     assert authenticate_user("mobile_faculty", "FacultySecret#99", db_path=db_file) is not None

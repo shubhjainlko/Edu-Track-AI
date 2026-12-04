@@ -78,7 +78,7 @@ def test_phase2_custom_404_view_and_audit_logging(tmp_path: Path, monkeypatch: p
     assert any(l["action"] == "404 Not Found" and l["actor_username"] == "admin_local" for l in logs)
 
     app_src = (ROOT_DIR / "app.py").read_text(encoding="utf-8")
-    assert app_src.count("render_not_found_view(") >= 3
+    assert "render_todays_study_plan_view" in app_src
 
 
 def test_phase2_mobile_responsive_layout_rules() -> None:

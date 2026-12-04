@@ -14,10 +14,13 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
-try:
-    from src.security.rbac import can_access_student_data
-except ImportError:
-    from security.rbac import can_access_student_data
+
+def _can_access_student_data(actor: Dict[str, Any], student_id: str) -> bool:
+    try:
+        from src.security.rbac import can_access_student_data
+    except ImportError:
+        from security.rbac import can_access_student_data
+    return can_access_student_data(actor, student_id)
 
 
 def _safe_text(val: Any, max_len: int = 120) -> str:
@@ -101,7 +104,7 @@ def generate_student_report_pdf(
     sid = _safe_text(student_profile.get("student_id"), 40)
     if not sid:
         raise ValueError("student_id is required to generate a PDF report card.")
-    if actor is not None and not can_access_student_data(actor, sid):
+    if actor is not None and not _can_access_student_data(actor, sid):
         raise PermissionError(f"Access denied: cannot export PDF report for student '{sid}'.")
 
     name = _safe_text(student_profile.get("full_name") or student_profile.get("name") or sid, 80)
@@ -191,5 +194,63 @@ def generate_class_summary_pdf(
     return _render_lines_to_pdf_bytes(
         title="Edu Track AI — Cohort Summary Report",
         subtitle=f"Generated: {stamp} | {_safe_text(section_label, 60)}",
+        lines=lines,
+    )
+
+
+def generate_personal_study_plan_pdf(
+    profile: Dict[str, Any],
+    subjects: Optional[List[Dict[str, Any]]] = None,
+    todays_blocks: Optional[List[Dict[str, Any]]] = None,
+    weekly_roadmap: Optional[List[Dict[str, Any]]] = None,
+    habit_summary: Optional[Dict[str, Any]] = None,
+) -> bytes:
+    """Generate a formatted PDF Study Plan & Progress Report for an individual learner."""
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    name = _safe_text(profile.get("full_name", "Self-Directed Learner"), 60)
+    goal = _safe_text(profile.get("target_goal", "Self-Study"), 60)
+    deadline = _safe_text(profile.get("target_deadline") or "Flexible", 30)
+    daily_hrs = float(profile.get("daily_hours", 3.0) or 3.0)
+
+    streak = int((habit_summary or {}).get("current_streak_days", 0))
+    weekly_mins = int((habit_summary or {}).get("weekly_minutes", 0))
+
+    lines: List[str] = [
+        "## Learner Overview",
+        f"Name: {name}   |   Target Goal: {goal}",
+        f"Deadline: {deadline}   |   Daily Budget: {daily_hrs:.1f} hrs/day",
+        f"Current Study Streak: {streak} day(s)   |   Weekly Logged: {weekly_mins} mins",
+        "",
+        "## Subject Mastery & Priorities",
+    ]
+    for s in (subjects or []):
+        sname = _safe_text(s.get("subject_name", ""), 40)
+        focus = _safe_text(s.get("topic_focus", ""), 45)
+        base = float(s.get("baseline_score", 0.0))
+        tgt = float(s.get("target_score", 85.0))
+        prio = int(s.get("priority_weight", 3))
+        lines.append(f"- {sname} ({focus}): {base:.0f}% -> {tgt:.0f}% | Priority {prio}/5")
+
+    if todays_blocks:
+        lines.extend(["", "## Today's Time-Blocked Study Plan"])
+        for b in todays_blocks:
+            tr = _safe_text(b.get("time_range", ""), 30)
+            sn = _safe_text(b.get("subject_name", ""), 35)
+            bt = _safe_text(b.get("block_type", ""), 25)
+            st_lbl = _safe_text(b.get("status", "Pending"), 15)
+            lines.append(f"- {tr} | {sn} [{bt}] ({b.get('duration_mins', 0)}m) - {st_lbl}")
+
+    if weekly_roadmap:
+        lines.extend(["", "## 7-Day Adaptive Roadmap"])
+        for d in weekly_roadmap:
+            lines.append(
+                f"- {_safe_text(d.get('day', ''), 6)} ({_safe_text(d.get('date', ''), 12)}): "
+                f"{_safe_text(d.get('primary_subject', ''), 30)} + {_safe_text(d.get('secondary_subject', ''), 25)} "
+                f"({d.get('planned_hours', 0)}h)"
+            )
+
+    return _render_lines_to_pdf_bytes(
+        title="Edu Track AI — Personal Study Plan & Progress Report",
+        subtitle=f"Generated: {stamp} | Learner: {name}",
         lines=lines,
     )

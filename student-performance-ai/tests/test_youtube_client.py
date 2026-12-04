@@ -164,7 +164,7 @@ def test_seed_risk_test_students_stu216_to_stu221(tmp_path: Path) -> None:
         assert user_row is not None
         assert user_row["role"] == "Student"
         assert user_row["student_id"] == "STU216"
-        assert str(user_row["password_hash"]).startswith("$argon2id$")
+        assert str(user_row["password_hash"]).startswith(("$argon2id$", "$scrypt_fallback$"))
 
 
 def test_audit_log_recording_and_listing(tmp_path: Path) -> None:

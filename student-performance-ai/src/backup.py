@@ -7,6 +7,7 @@ transaction-safe even while Streamlit is actively serving concurrent reads/write
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,8 +42,9 @@ def create_db_backup(
         raise FileNotFoundError(f"Source database does not exist: {src_db}")
 
     dest_dir = _resolve_backup_dir(backup_dir)
+    safe_prefix = re.sub(r"[^A-Za-z0-9_-]+", "_", str(prefix or "edutrack_backup")).strip("_-") or "edutrack_backup"
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
-    dest_file = dest_dir / f"{prefix}_{stamp}.db"
+    dest_file = dest_dir / f"{safe_prefix}_{stamp}.db"
 
     src_conn = sqlite3.connect(str(src_db))
     dest_conn = sqlite3.connect(str(dest_file))
@@ -154,9 +156,11 @@ def restore_db_backup(
     Restore a SQLite backup into `target_db_path` using `Connection.backup()`,
     creating a safety backup of the current database first if it exists.
     """
-    src_bak = Path(backup_path)
-    if not src_bak.exists():
+    src_bak = Path(backup_path).resolve()
+    if not src_bak.exists() or not src_bak.is_file():
         raise FileNotFoundError(f"Backup file not found: {src_bak}")
+    if src_bak.suffix.lower() != ".db":
+        raise ValueError("Invalid backup file: expected a '.db' SQLite backup file.")
 
     target_db = get_db_path(target_db_path)
     safety_path: Optional[str] = None

@@ -13,7 +13,7 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 from urllib.parse import quote_plus
 
 import requests
@@ -81,6 +81,7 @@ def _build_fallback_response(search_query: str, message: str) -> Dict[str, Any]:
                 "title": f"Search YouTube Lessons: {search_query}",
                 "video_id": "",
                 "url": f"https://www.youtube.com/results?search_query={encoded}",
+                "embed_url": "",
                 "channel_title": "YouTube Educational Search",
                 "published_at": "",
             }
@@ -165,6 +166,7 @@ def search_youtube_lessons(
                     "title": html.unescape(str(snippet.get("title") or "Educational Video Lesson").strip()),
                     "video_id": vid_id,
                     "url": f"https://www.youtube.com/watch?v={vid_id}",
+                    "embed_url": f"https://www.youtube.com/embed/{vid_id}",
                     "channel_title": html.unescape(str(snippet.get("channelTitle") or "YouTube").strip()),
                     "published_at": str(snippet.get("publishedAt") or "").strip(),
                 }
@@ -191,3 +193,89 @@ def search_youtube_lessons(
             full_query,
             "Live YouTube search is temporarily unavailable; showing direct search link.",
         )
+
+
+def upsert_video_study_note(
+    user_email: str,
+    subject: str,
+    topic: str,
+    video_id: str,
+    video_title: str,
+    watched: bool = False,
+    notes: str = "",
+    db_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Save or update watched status and personal revision notes for a YouTube tutorial."""
+    try:
+        from src.db import DEFAULT_DB_PATH, get_connection, init_db, row_to_dict
+    except ImportError:
+        from db import DEFAULT_DB_PATH, get_connection, init_db, row_to_dict
+
+    target_db = DEFAULT_DB_PATH if db_path is None else db_path
+    email_clean = str(user_email or "local_learner").strip().lower() or "local_learner"
+    vid_clean = str(video_id or "").strip()
+    if not vid_clean:
+        raise ValueError("video_id is required to save video study notes.")
+
+    init_db(target_db)
+    sql = """
+    INSERT INTO video_study_notes (
+        user_email, subject, topic, video_id, video_title, watched, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_email, video_id) DO UPDATE SET
+        subject = excluded.subject,
+        topic = excluded.topic,
+        video_title = excluded.video_title,
+        watched = excluded.watched,
+        notes = excluded.notes,
+        updated_at = CURRENT_TIMESTAMP;
+    """
+    with get_connection(target_db) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            sql,
+            (
+                email_clean,
+                str(subject or "General").strip() or "General",
+                str(topic or "").strip(),
+                vid_clean,
+                str(video_title or "").strip()[:200],
+                1 if watched else 0,
+                str(notes or "").strip()[:2000],
+            ),
+        )
+        cur.execute(
+            "SELECT * FROM video_study_notes WHERE user_email = ? AND video_id = ? LIMIT 1;",
+            (email_clean, vid_clean),
+        )
+        return row_to_dict(cur.fetchone(), cursor=cur)
+
+
+def list_video_study_notes(
+    user_email: str,
+    subject: Optional[str] = None,
+    db_path: Optional[Union[str, Path]] = None,
+) -> List[Dict[str, Any]]:
+    """List saved video watched states and revision notes scoped to `user_email`."""
+    try:
+        from src.db import DEFAULT_DB_PATH, get_connection, init_db, rows_to_dicts
+    except ImportError:
+        from db import DEFAULT_DB_PATH, get_connection, init_db, rows_to_dicts
+
+    target_db = DEFAULT_DB_PATH if db_path is None else db_path
+    email_clean = str(user_email or "local_learner").strip().lower() or "local_learner"
+    init_db(target_db)
+
+    with get_connection(target_db) as conn:
+        cur = conn.cursor()
+        if subject and str(subject).strip():
+            cur.execute(
+                "SELECT * FROM video_study_notes WHERE user_email = ? AND subject = ? ORDER BY updated_at DESC, id DESC;",
+                (email_clean, str(subject).strip()),
+            )
+        else:
+            cur.execute(
+                "SELECT * FROM video_study_notes WHERE user_email = ? ORDER BY updated_at DESC, id DESC;",
+                (email_clean,),
+            )
+        return rows_to_dicts(cur.fetchall(), cursor=cur)
